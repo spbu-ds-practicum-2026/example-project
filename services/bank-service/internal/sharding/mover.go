@@ -16,8 +16,10 @@ import (
 // its phase is STARTED or COPIED. A COPIED move is safe to finish after restart
 // without recopies, because the destination is already the canonical copy.
 type Mover struct {
-	Router       *PoolRouter
-	AfterStarted func(context.Context, string) error
+	Router             *PoolRouter
+	AfterStarted       func(context.Context, string) error
+	AfterCopied        func(context.Context, string) error
+	AfterSourceCleanup func(context.Context, string) error
 	// topologyLock is held for the whole topology operation. It is a dedicated
 	// session connection, so losing it releases the advisory lock on PostgreSQL.
 	topologyLock *pgxpool.Conn
@@ -86,6 +88,14 @@ func (m Mover) moveAccount(ctx context.Context, accountID, sourceID, destination
 				return err
 			}
 			if destinationHasAccount && journalDestination == destinationID {
+				// The source cleanup may have committed just before a crash, leaving
+				// a destination-local ROUTED marker. Complete the final phase here.
+				if err := m.setDestinationPhase(ctx, accountID, sourceID, destinationID, "CLEANED"); err != nil {
+					return err
+				}
+				if err := m.publishRoute(ctx, accountID, sourceID, destinationID, "CLEANED"); err != nil {
+					return err
+				}
 				return m.Router.SetOwner(accountID, destinationID)
 			}
 			return fmt.Errorf("sharding: CLEANED journal does not match physical placement for %s", accountID)
@@ -139,6 +149,11 @@ func (m Mover) moveAccount(ctx context.Context, accountID, sourceID, destination
 			return err
 		}
 		phase = "COPIED"
+		if m.AfterCopied != nil {
+			if err := m.AfterCopied(ctx, accountID); err != nil {
+				return err
+			}
+		}
 	}
 	if err := m.checkTopologyLock(ctx); err != nil {
 		return err
@@ -152,6 +167,9 @@ func (m Mover) moveAccount(ctx context.Context, accountID, sourceID, destination
 	if err := m.publishRoute(ctx, accountID, sourceID, destinationID, "ROUTED"); err != nil {
 		return fmt.Errorf("sharding: publish destination ownership: %w", err)
 	}
+	if err := m.setDestinationPhase(ctx, accountID, sourceID, destinationID, "ROUTED"); err != nil {
+		return err
+	}
 	if err := m.Router.SetOwner(accountID, destinationID); err != nil {
 		return err
 	}
@@ -159,6 +177,14 @@ func (m Mover) moveAccount(ctx context.Context, accountID, sourceID, destination
 		return err
 	}
 	if err := m.deleteSource(ctx, accountID, source); err != nil {
+		return err
+	}
+	if m.AfterSourceCleanup != nil {
+		if err := m.AfterSourceCleanup(ctx, accountID); err != nil {
+			return err
+		}
+	}
+	if err := m.setDestinationPhase(ctx, accountID, sourceID, destinationID, "CLEANED"); err != nil {
 		return err
 	}
 	if err := m.checkTopologyLock(ctx); err != nil {
@@ -207,6 +233,18 @@ func (m Mover) publishRoute(ctx context.Context, accountID, sourceID, destinatio
 	return tx.Commit(ctx)
 }
 
+func (m Mover) setDestinationPhase(ctx context.Context, accountID, sourceID, destinationID, phase string) error {
+	destination := m.find(destinationID)
+	if destination == nil {
+		return fmt.Errorf("sharding: destination shard %s is unavailable", destinationID)
+	}
+	_, err := destination.Pool.Exec(ctx, `INSERT INTO shard_moves(account_id,source_shard,destination_shard,phase,updated_at) VALUES($1::uuid,$2,$3,$4,now()) ON CONFLICT(account_id) DO UPDATE SET source_shard=EXCLUDED.source_shard,destination_shard=EXCLUDED.destination_shard,phase=EXCLUDED.phase,updated_at=now()`, accountID, sourceID, destinationID, phase)
+	if err != nil {
+		return fmt.Errorf("sharding: mark destination move phase %s: %w", phase, err)
+	}
+	return nil
+}
+
 func (m Mover) copyLocked(ctx context.Context, accountID string, source, destination *Shard) error {
 	srcTx, err := source.Pool.Begin(ctx)
 	if err != nil {
@@ -229,6 +267,9 @@ func (m Mover) copyLocked(ctx context.Context, accountID string, source, destina
 		if err := copyRows(ctx, accountID, srcTx, dstTx, table); err != nil {
 			return err
 		}
+	}
+	if _, err = dstTx.Exec(ctx, `INSERT INTO shard_moves(account_id,source_shard,destination_shard,phase,updated_at) VALUES($1::uuid,$2,$3,'COPIED',now()) ON CONFLICT(account_id) DO UPDATE SET source_shard=EXCLUDED.source_shard,destination_shard=EXCLUDED.destination_shard,phase='COPIED',updated_at=now()`, accountID, source.ID, destination.ID); err != nil {
+		return fmt.Errorf("sharding: fence destination writes after copy: %w", err)
 	}
 	if err := dstTx.Commit(ctx); err != nil {
 		return fmt.Errorf("sharding: commit destination copy: %w", err)

@@ -196,6 +196,76 @@ func TestMoveAccountDoesNotReuseStaleCleanedJournal(t *testing.T) {
 	}
 }
 
+func TestMoverResumesAcrossSourceAndDestinationCrashWindows(t *testing.T) {
+	router := integrationRouter(t)
+	readerRouter := integrationRouter(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if _, err := router.ensurePool(ctx, "shard-c"); err != nil {
+		t.Skipf("third shard is not configured in this lab: %v", err)
+	}
+	if _, err := readerRouter.ensurePool(ctx, "shard-c"); err != nil {
+		t.Fatalf("connect reader to shard-c: %v", err)
+	}
+	base := []string{"shard-a", "shard-b"}
+	three := []string{"shard-a", "shard-b", "shard-c"}
+	if err := router.RebalanceTo(ctx, three, nil, RebalanceOptions{}); err != nil {
+		t.Fatalf("activate three-shard ring: %v", err)
+	}
+	accountID := testAccountIDForRingOwners(t, router)
+	t.Cleanup(func() { cleanupTestAccount(t, router, accountID) })
+	t.Cleanup(func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 90*time.Second)
+		defer stop()
+		_ = router.RebalanceTo(cleanupCtx, base, nil, RebalanceOptions{})
+	})
+	if _, err := integrationShards(router)["shard-a"].Pool.Exec(ctx, `INSERT INTO accounts(id,balance_value,balance_currency_code) VALUES($1::uuid,42.00,'RUB')`, accountID); err != nil {
+		t.Fatalf("create test account: %v", err)
+	}
+	crash := errors.New("simulated process crash")
+	if err := (Mover{Router: router, AfterStarted: func(context.Context, string) error { return crash }}).MoveAccount(ctx, accountID, "shard-a", "shard-c"); !errors.Is(err, crash) {
+		t.Fatalf("expected simulated crash after STARTED, got %v", err)
+	}
+	if err := (Mover{Router: router, AfterCopied: func(context.Context, string) error { return crash }}).MoveAccount(ctx, accountID, "shard-a", "shard-c"); !errors.Is(err, crash) {
+		t.Fatalf("expected simulated crash after destination copy, got %v", err)
+	}
+	if err := readerRouter.SetOwner(accountID, "shard-c"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readerRouter.Route(ctx, accountID); !errors.Is(err, ErrAccountMoving) {
+		t.Fatalf("destination route must stay fenced after COPIED, got %v", err)
+	}
+	if err := (Mover{Router: router, AfterSourceCleanup: func(context.Context, string) error { return crash }}).MoveAccount(ctx, accountID, "shard-a", "shard-c"); !errors.Is(err, crash) {
+		t.Fatalf("expected simulated crash after source cleanup, got %v", err)
+	}
+	if _, err := readerRouter.Route(ctx, accountID); err != nil {
+		t.Fatalf("ROUTED destination should serve reads after source cleanup: %v", err)
+	}
+	if err := router.RebalanceTo(ctx, three, nil, RebalanceOptions{}); err != nil {
+		t.Fatalf("recover unfinished destination marker: %v", err)
+	}
+	wantOwner := ownerFor(buildRing(map[string]*Shard{
+		"shard-a": {ID: "shard-a"}, "shard-b": {ID: "shard-b"}, "shard-c": {ID: "shard-c"},
+	}, router.vnodes), accountID)
+	located, err := router.LocateAccount(ctx, accountID)
+	if err != nil || located.ID != wantOwner {
+		t.Fatalf("recovered account owner = %#v err=%v, want %s", located, err, wantOwner)
+	}
+	var count int
+	for _, shard := range integrationShards(router) {
+		var exists bool
+		if err := shard.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1::uuid)`, accountID).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("recovery must preserve exactly one acknowledged account row, found %d", count)
+	}
+}
+
 func TestRebalanceSerializesAcrossRouterInstances(t *testing.T) {
 	routerA := integrationRouter(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -354,12 +354,8 @@ func (r *PoolRouter) publishActive(ctx context.Context, ids []string) error {
 		return err
 	}
 	generation++
-	for _, oldID := range r.activeShardIDs() {
-		if !containsID(ids, oldID) {
-			if _, err = tx.Exec(ctx, `UPDATE shard_catalog SET state='DRAINING',generation=$2,updated_at=now() WHERE shard_id=$1`, oldID, generation); err != nil {
-				return err
-			}
-		}
+	if _, err = tx.Exec(ctx, `UPDATE shard_catalog SET state='DRAINING',generation=$2,updated_at=now() WHERE state IN ('ACTIVE','ADDING') AND NOT (shard_id=ANY($1::text[]))`, ids, generation); err != nil {
+		return err
 	}
 	for _, id := range ids {
 		if _, err = tx.Exec(ctx, `INSERT INTO shard_catalog(shard_id,state,generation) VALUES($1,'ACTIVE',$2) ON CONFLICT(shard_id) DO UPDATE SET state='ACTIVE',generation=EXCLUDED.generation,updated_at=now()`, id, generation); err != nil {
@@ -682,6 +678,23 @@ func (r *PoolRouter) RebalanceTo(ctx context.Context, targetIDs []string, nodes 
 		}
 	}
 	r.mu.RUnlock()
+	// An interrupted add may have copied accounts to an ADDING shard that is
+	// not in either the old or requested ring. Include those nodes for journal
+	// recovery before deciding physical owners.
+	adding, err := r.addingShardIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range adding {
+		if !containsID(scanIDs, id) {
+			shard, err := r.ensurePool(ctx, id)
+			if err != nil {
+				return fmt.Errorf("sharding: recover adding shard %s: %w", id, err)
+			}
+			candidatePools[id] = shard
+			scanIDs = append(scanIDs, id)
+		}
+	}
 	for _, id := range targetIDs {
 		if candidatePools[id] == nil {
 			shard, err := r.ensurePool(ctx, id)
@@ -727,6 +740,21 @@ func (r *PoolRouter) RebalanceTo(ctx context.Context, targetIDs []string, nodes 
 		rows.Close()
 	}
 	mover := Mover{Router: r, AfterStarted: options.AfterStarted, topologyLock: lock}
+	pending, err := findPendingMoves(ctx, candidatePools)
+	if err != nil {
+		return err
+	}
+	pendingIDs := make([]string, 0, len(pending))
+	for id := range pending {
+		pendingIDs = append(pendingIDs, id)
+	}
+	sort.Strings(pendingIDs)
+	for _, accountID := range pendingIDs {
+		move := pending[accountID]
+		if err := mover.moveAccount(ctx, accountID, move.source, move.destination); err != nil {
+			return fmt.Errorf("sharding: resume pending account move %s (%s): %w", accountID, move.phase, err)
+		}
+	}
 	for accountID := range duplicates {
 		sourceID, destinationID, phase, err := findPendingMove(ctx, candidatePools, accountID)
 		if err != nil {
@@ -739,7 +767,7 @@ func (r *PoolRouter) RebalanceTo(ctx context.Context, targetIDs []string, nodes 
 			return fmt.Errorf("sharding: resume account %s move (%s): %w", accountID, phase, err)
 		}
 	}
-	if len(duplicates) > 0 {
+	if len(duplicates) > 0 || len(pending) > 0 {
 		owners = make(map[string]string)
 		for _, sourceID := range ids {
 			rows, err := candidatePools[sourceID].Pool.Query(ctx, `SELECT id::text FROM accounts ORDER BY id`)
@@ -797,6 +825,62 @@ func (r *PoolRouter) RebalanceTo(ctx context.Context, targetIDs []string, nodes 
 		return fmt.Errorf("sharding: activate topology: %w", err)
 	}
 	return r.refreshTopology(ctx)
+}
+
+func (r *PoolRouter) addingShardIDs(ctx context.Context) ([]string, error) {
+	meta := r.metadataPool()
+	rows, err := meta.Pool.Query(ctx, `SELECT shard_id FROM shard_catalog WHERE state='ADDING' ORDER BY shard_id`)
+	if err != nil {
+		return nil, fmt.Errorf("sharding: read adding shard catalog: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+type pendingMove struct{ source, destination, phase string }
+
+func findPendingMoves(ctx context.Context, pools map[string]*Shard) (map[string]pendingMove, error) {
+	ids := make([]string, 0, len(pools))
+	for id := range pools {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	moves := make(map[string]pendingMove)
+	for _, poolID := range ids {
+		rows, err := pools[poolID].Pool.Query(ctx, `SELECT account_id::text,source_shard,destination_shard,phase FROM shard_moves WHERE phase <> 'CLEANED' ORDER BY account_id`)
+		if err != nil {
+			return nil, fmt.Errorf("sharding: scan pending moves on %s: %w", poolID, err)
+		}
+		for rows.Next() {
+			var accountID string
+			var move pendingMove
+			if err := rows.Scan(&accountID, &move.source, &move.destination, &move.phase); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			previous, exists := moves[accountID]
+			if !exists || poolID == move.source || (previous.source != poolID && move.source == poolID) {
+				moves[accountID] = move
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return moves, nil
 }
 
 func findPendingMove(ctx context.Context, pools map[string]*Shard, accountID string) (string, string, string, error) {
