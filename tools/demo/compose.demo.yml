@@ -1,0 +1,6 @@
+services:
+  payment-provider:
+    environment:
+      PAYMENT_PROVIDER_RELEASE_FILE: /tmp/wallet-demo-provider.release
+    ports:
+      - "127.0.0.1:${WALLET_PROVIDER_PORT:-18054}:50054"

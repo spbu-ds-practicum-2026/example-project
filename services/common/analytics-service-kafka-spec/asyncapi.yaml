@@ -1,0 +1,209 @@
+asyncapi: 3.0.0
+info:
+  title: Bank Operations Event Stream
+  version: 1.1.0
+  description: |
+    Bank publishes completed transfers and card top-ups through its durable
+    outbox. Analytics consumes the events with manual acknowledgements and
+    stores replay-safe account history in ClickHouse.
+  contact:
+    name: Electronic Wallet Team
+    email: team@wallet.example.com
+
+servers:
+  development:
+    host: localhost:5672
+    protocol: amqp
+    description: Local RabbitMQ server for development
+  production:
+    host: rabbitmq.wallet.example.com:5672
+    protocol: amqp
+    description: Production RabbitMQ server
+
+defaultContentType: application/json
+
+channels:
+  transferCompleted:
+    address: bank.operations.transfer.completed
+    messages:
+      transferCompletedEvent:
+        $ref: '#/components/messages/TransferCompletedEvent'
+    description: Published after a transfer completes successfully.
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: bank.operations
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: /
+  topupCompleted:
+    address: bank.operations.topup.completed
+    messages:
+      topupCompletedEvent:
+        $ref: '#/components/messages/TopupCompletedEvent'
+    description: Published after a card top-up completes successfully.
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: bank.operations
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: /
+
+operations:
+  onTransferCompleted:
+    action: receive
+    channel:
+      $ref: '#/channels/transferCompleted'
+    summary: Receive completed transfers
+    bindings:
+      amqp:
+        ack: true
+        bindingVersion: 0.3.0
+        cc:
+          - bank.operations.transfer.completed
+    messages:
+      - $ref: '#/channels/transferCompleted/messages/transferCompletedEvent'
+  onTopupCompleted:
+    action: receive
+    channel:
+      $ref: '#/channels/topupCompleted'
+    summary: Receive completed card top-ups
+    bindings:
+      amqp:
+        ack: true
+        bindingVersion: 0.3.0
+        cc:
+          - bank.operations.topup.completed
+    messages:
+      - $ref: '#/channels/topupCompleted/messages/topupCompletedEvent'
+
+components:
+  messages:
+    TransferCompletedEvent:
+      name: TransferCompletedEvent
+      title: Transfer Completed Event
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TransferCompletedEventPayload'
+      examples:
+        - name: Successful RUB Transfer
+          payload:
+            eventId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+            eventType: "transfer.completed"
+            eventTimestamp: "2026-12-03T10:30:00.000Z"
+            operationId: "987e6543-e21b-34d3-c456-426614174999"
+            senderId: "123e4567-e89b-12d3-a456-426614174000"
+            recipientId: "987e6543-e21b-34d3-c456-426614174999"
+            amount:
+              value: "100.00"
+              currencyCode: "RUB"
+            idempotencyKey: "550e8400-e29b-41d4-a716-446655440000"
+            status: "SUCCESS"
+            timestamp: "2026-12-03T10:30:00.000Z"
+    TopupCompletedEvent:
+      name: TopupCompletedEvent
+      title: Card Top-up Completed Event
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TopupCompletedEventPayload'
+      examples:
+        - name: Successful RUB Top-up
+          payload:
+            eventId: "a1b2c3d4-e5f6-7890-abcd-ef1234567891"
+            eventType: "topup.completed"
+            eventTimestamp: "2026-12-03T09:30:00.000Z"
+            operationId: "987e6543-e21b-34d3-c456-426614174991"
+            accountId: "123e4567-e89b-12d3-a456-426614174000"
+            amount:
+              value: "1000.00"
+              currencyCode: "RUB"
+            idempotencyKey: "550e8400-e29b-41d4-a716-446655440001"
+            status: "SUCCESS"
+            timestamp: "2026-12-03T09:30:00.000Z"
+  schemas:
+    TransferCompletedEventPayload:
+      type: object
+      required: [eventId, eventType, eventTimestamp, operationId, senderId, recipientId, amount, idempotencyKey, status, timestamp]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Stable event identity reused by outbox retries.
+        eventType:
+          type: string
+          const: transfer.completed
+        eventTimestamp:
+          type: string
+          format: date-time
+        operationId:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        recipientId:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/Amount'
+        idempotencyKey:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [SUCCESS]
+        timestamp:
+          type: string
+          format: date-time
+        message:
+          type: string
+    TopupCompletedEventPayload:
+      type: object
+      required: [eventId, eventType, eventTimestamp, operationId, accountId, amount, idempotencyKey, status, timestamp]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Stable event identity reused by outbox retries.
+        eventType:
+          type: string
+          const: topup.completed
+        eventTimestamp:
+          type: string
+          format: date-time
+        operationId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/Amount'
+        idempotencyKey:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [SUCCESS]
+        timestamp:
+          type: string
+          format: date-time
+        message:
+          type: string
+    Amount:
+      type: object
+      required: [value, currencyCode]
+      properties:
+        value:
+          type: string
+          pattern: '^[0-9]+\.[0-9]{2}$'
+          example: "100.00"
+        currencyCode:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          example: RUB

@@ -1,0 +1,254 @@
+name: wallet-2026-shards
+services:
+  etcd-1:
+    image: quay.io/coreos/etcd:v3.5.17
+    command: ["/usr/local/bin/etcd", "--name=etcd-1", "--data-dir=/etcd-data", "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd-1:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd-1:2380", "--initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380", "--initial-cluster-state=new", "--initial-cluster-token=wallet-ha"]
+    volumes: [etcd1-data:/etcd-data]
+    networks: [wallet-network]
+
+  etcd-2:
+    image: quay.io/coreos/etcd:v3.5.17
+    command: ["/usr/local/bin/etcd", "--name=etcd-2", "--data-dir=/etcd-data", "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd-2:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd-2:2380", "--initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380", "--initial-cluster-state=new", "--initial-cluster-token=wallet-ha"]
+    volumes: [etcd2-data:/etcd-data]
+    networks: [wallet-network]
+
+  etcd-3:
+    image: quay.io/coreos/etcd:v3.5.17
+    command: ["/usr/local/bin/etcd", "--name=etcd-3", "--data-dir=/etcd-data", "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd-3:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd-3:2380", "--initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380", "--initial-cluster-state=new", "--initial-cluster-token=wallet-ha"]
+    volumes: [etcd3-data:/etcd-data]
+    networks: [wallet-network]
+
+  shard-a-1:
+    build: ./infra/shards/patroni
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment: &patroni-env
+      SCOPE: wallet-shard-a
+      POD_NAME: shard-a-1
+    volumes: [shard-a-1-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-a-2:
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      POD_NAME: shard-a-2
+    volumes: [shard-a-2-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-a-3:
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      POD_NAME: shard-a-3
+    volumes: [shard-a-3-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-b-1:
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      SCOPE: wallet-shard-b
+      POD_NAME: shard-b-1
+    volumes: [shard-b-1-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-b-2:
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      SCOPE: wallet-shard-b
+      POD_NAME: shard-b-2
+    volumes: [shard-b-2-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-b-3:
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      SCOPE: wallet-shard-b
+      POD_NAME: shard-b-3
+    volumes: [shard-b-3-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-a-router:
+    image: haproxy:3.2-alpine
+    volumes: [./infra/shards/haproxy-a.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
+    networks: [wallet-network]
+    depends_on: [shard-a-1, shard-a-2, shard-a-3]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8404/ready"]
+      interval: 2s
+      timeout: 1s
+      retries: 30
+
+  shard-b-router:
+    image: haproxy:3.2-alpine
+    volumes: [./infra/shards/haproxy-b.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
+    networks: [wallet-network]
+    depends_on: [shard-b-1, shard-b-2, shard-b-3]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8404/ready"]
+      interval: 2s
+      timeout: 1s
+      retries: 30
+
+  shard-c-1:
+    profiles: [third]
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      SCOPE: wallet-shard-c
+      POD_NAME: shard-c-1
+    volumes: [shard-c-1-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-c-2:
+    profiles: [third]
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      SCOPE: wallet-shard-c
+      POD_NAME: shard-c-2
+    volumes: [shard-c-2-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-c-3:
+    profiles: [third]
+    image: wallet-course-patroni:pg17-4.0.6
+    pull_policy: never
+    environment:
+      <<: *patroni-env
+      SCOPE: wallet-shard-c
+      POD_NAME: shard-c-3
+    volumes: [shard-c-3-data:/home/postgres/pgdata]
+    networks: [wallet-network]
+    depends_on: [etcd-1, etcd-2, etcd-3]
+
+  shard-c-router:
+    profiles: [third]
+    image: haproxy:3.2-alpine
+    volumes: [./infra/shards/haproxy-c.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
+    networks: [wallet-network]
+    depends_on: [shard-c-1, shard-c-2, shard-c-3]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8404/ready"]
+      interval: 2s
+      timeout: 1s
+      retries: 30
+
+  bank-shard-init:
+    image: postgres:17-alpine
+    environment:
+      PGUSER: postgres
+      PGPASSWORD: wallet_admin
+    volumes:
+      - ./services/bank-service/migrations:/migrations:ro
+      - ./infra/migrate-bank.sh:/infra/migrate-bank.sh:ro
+    networks: [wallet-network]
+    depends_on:
+      shard-a-router:
+        condition: service_healthy
+      shard-b-router:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for host in shard-a-router shard-b-router; do
+          attempt=0
+          until pg_isready -h "$$host" -p 5432 -U postgres -d postgres >/dev/null 2>&1; do
+            attempt=$$((attempt + 1))
+            if [ "$$attempt" -ge 60 ]; then echo "PostgreSQL at $$host did not become ready"; exit 1; fi
+            sleep 2
+          done
+          echo "Preparing database on $$host"
+          if ! psql -h "$$host" -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='bank_service'" | grep -q 1; then
+            psql -h "$$host" -d postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE bank_service LOGIN PASSWORD 'bank_service'"
+          fi
+          if ! psql -h "$$host" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='bank_db'" | grep -q 1; then
+            createdb -h "$$host" -U postgres -O bank_service bank_db
+          fi
+          PGUSER=bank_service PGPASSWORD=bank_service PGHOST="$$host" PGDATABASE=bank_db SKIP_TEST_SEED=1 sh /infra/migrate-bank.sh
+          export PGUSER=postgres PGPASSWORD=wallet_admin
+        done
+    restart: "no"
+
+  bank-shard-init-third:
+    profiles: [third]
+    image: postgres:17-alpine
+    environment:
+      PGUSER: postgres
+      PGPASSWORD: wallet_admin
+    volumes:
+      - ./services/bank-service/migrations:/migrations:ro
+      - ./infra/migrate-bank.sh:/infra/migrate-bank.sh:ro
+    networks: [wallet-network]
+    depends_on:
+      shard-c-router:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        host=shard-c-router
+        attempt=0
+        until pg_isready -h "$$host" -p 5432 -U postgres -d postgres >/dev/null 2>&1; do
+          attempt=$$((attempt + 1))
+          if [ "$$attempt" -ge 60 ]; then echo "PostgreSQL at $$host did not become ready"; exit 1; fi
+          sleep 2
+        done
+        if ! psql -h "$$host" -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='bank_service'" | grep -q 1; then
+          psql -h "$$host" -d postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE bank_service LOGIN PASSWORD 'bank_service'"
+        fi
+        if ! psql -h "$$host" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='bank_db'" | grep -q 1; then
+          createdb -h "$$host" -U postgres -O bank_service bank_db
+        fi
+        PGUSER=bank_service PGPASSWORD=bank_service PGHOST="$$host" PGDATABASE=bank_db SKIP_TEST_SEED=1 sh /infra/migrate-bank.sh
+    restart: "no"
+
+  postgres:
+    profiles: [legacy]
+
+  bank-migrations:
+    profiles: [legacy]
+
+  bank-service:
+    environment:
+      DATABASE_URL: postgres://bank_service:bank_service@shard-a-router:5432/bank_db?sslmode=disable
+      SHARD_NODES: shard-a=postgres://bank_service:bank_service@shard-a-router:5432/bank_db?sslmode=disable,shard-b=postgres://bank_service:bank_service@shard-b-router:5432/bank_db?sslmode=disable
+      SHARD_CANDIDATES: shard-c=postgres://bank_service:bank_service@shard-c-router:5432/bank_db?sslmode=disable
+      SHARD_VNODES: "128"
+      IDEMPOTENCY_SHARDS: shard-a,shard-b
+      SHARD_METADATA_NODE: shard-a
+      PATRONI_SHARDS: '{"shard-a":[{"name":"shard-a-1","url":"http://shard-a-1:8008"},{"name":"shard-a-2","url":"http://shard-a-2:8008"},{"name":"shard-a-3","url":"http://shard-a-3:8008"}],"shard-b":[{"name":"shard-b-1","url":"http://shard-b-1:8008"},{"name":"shard-b-2","url":"http://shard-b-2:8008"},{"name":"shard-b-3","url":"http://shard-b-3:8008"}],"shard-c":[{"name":"shard-c-1","url":"http://shard-c-1:8008"},{"name":"shard-c-2","url":"http://shard-c-2:8008"},{"name":"shard-c-3","url":"http://shard-c-3:8008"}]}'
+    depends_on: !override
+      bank-shard-init:
+        condition: service_completed_successfully
+
+volumes:
+  etcd1-data: {}
+  etcd2-data: {}
+  etcd3-data: {}
+  shard-a-1-data: {}
+  shard-a-2-data: {}
+  shard-a-3-data: {}
+  shard-b-1-data: {}
+  shard-b-2-data: {}
+  shard-b-3-data: {}
+  shard-c-1-data: {}
+  shard-c-2-data: {}
+  shard-c-3-data: {}

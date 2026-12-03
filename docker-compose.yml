@@ -1,0 +1,175 @@
+name: wallet-2026
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: bank_db
+      POSTGRES_USER: bank_service
+      POSTGRES_PASSWORD: bank_service
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "bank_service", "-d", "bank_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [wallet-network]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: analytics_db
+      CLICKHOUSE_USER: analytics_service
+      CLICKHOUSE_PASSWORD: analytics_service
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "analytics_service", "--password", "analytics_service", "--query", "SELECT 1"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+    networks: [wallet-network]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: wallet
+      RABBITMQ_DEFAULT_PASS: wallet
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [wallet-network]
+
+  bank-migrations:
+    image: postgres:17-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: bank_service
+      PGPASSWORD: bank_service
+      PGDATABASE: bank_db
+    volumes:
+      - ./services/bank-service/migrations:/migrations:ro
+      - ./infra/migrate-bank.sh:/usr/local/bin/migrate-bank:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "/usr/local/bin/migrate-bank"]
+    networks: [wallet-network]
+
+  analytics-migrations:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    volumes:
+      - ./services/analytics-service/migrations:/migrations:ro
+    depends_on:
+      clickhouse: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for migration in /migrations/*.up.sql; do
+          clickhouse-client --host clickhouse --database analytics_db --user analytics_service --password analytics_service --multiquery < "$$migration"
+        done
+    networks: [wallet-network]
+
+  bank-service:
+    build: ./services/bank-service
+    environment:
+      DATABASE_URL: postgres://bank_service:bank_service@postgres:5432/bank_db?sslmode=disable
+      RABBITMQ_URL: amqp://wallet:wallet@rabbitmq:5672/
+      PORT: "50051"
+    deploy:
+      replicas: 2
+    depends_on:
+      bank-migrations: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "50051"]
+      interval: 3s
+      timeout: 3s
+      retries: 35
+    networks: [wallet-network]
+
+  analytics-service:
+    build: ./services/analytics-service
+    environment:
+      GRPC_PORT: "50052"
+      CLICKHOUSE_HOST: clickhouse:9000
+      CLICKHOUSE_DB: analytics_db
+      CLICKHOUSE_USER: analytics_service
+      CLICKHOUSE_PASSWORD: analytics_service
+      RABBITMQ_URL: amqp://wallet:wallet@rabbitmq:5672/
+      RABBITMQ_EXCHANGE: bank.operations
+      RABBITMQ_QUEUE: analytics.transfer.completed
+      RABBITMQ_ROUTING_KEYS: bank.operations.transfer.completed,bank.operations.topup.completed
+      ANALYTICS_STOP_AFTER_INSERT_EVENT_ID: ${ANALYTICS_STOP_AFTER_INSERT_EVENT_ID:-}
+    depends_on:
+      analytics-migrations: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "50052"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [wallet-network]
+
+  payment-provider:
+    build:
+      context: ./services/bank-card-adapter
+      args: {COMMAND: payment-provider}
+    environment:
+      PORT: "50054"
+      PAYMENT_PROVIDER_DB: /data/provider.json
+    volumes: [provider_data:/data]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:50054/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [wallet-network]
+
+  bank-card-adapter:
+    build: ./services/bank-card-adapter
+    environment:
+      PORT: "50053"
+      HEALTH_PORT: "8081"
+      ADAPTER_DB: /data/adapter.json
+      PAYMENT_PROVIDER_ADDR: http://payment-provider:50054
+      BANK_SERVICE_ADDR: bank-service:50051
+    volumes: [adapter_data:/data]
+    depends_on:
+      payment-provider: {condition: service_healthy}
+      bank-service: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "50053"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [wallet-network]
+
+  api-gateway:
+    build: ./services/api-gateway
+    environment:
+      PORT: "8080"
+      BANK_SERVICE_ADDR: bank-service:50051
+      ANALYTICS_SERVICE_ADDR: analytics-service:50052
+      CARD_ADAPTER_ADDR: bank-card-adapter:50053
+    ports: ["127.0.0.1:${WALLET_PORT:-8080}:8080"]
+    depends_on:
+      bank-service: {condition: service_healthy}
+      bank-card-adapter: {condition: service_healthy}
+      analytics-service: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [wallet-network]
+
+networks:
+  wallet-network: {}
+volumes:
+  postgres_data: {}
+  clickhouse_data: {}
+  rabbitmq_data: {}
+  provider_data: {}
+  adapter_data: {}

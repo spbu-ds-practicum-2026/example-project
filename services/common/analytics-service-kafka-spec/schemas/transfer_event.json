@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wallet.example.com/schemas/bank_operation_event.json",
+  "title": "Bank Operation Event",
+  "description": "Stable outbox event emitted after a successful transfer or card top-up",
+  "oneOf": [
+    { "$ref": "#/definitions/TransferCompletedEvent" },
+    { "$ref": "#/definitions/TopupCompletedEvent" }
+  ],
+  "definitions": {
+    "Common": {
+      "type": "object",
+      "required": ["eventId", "eventType", "eventTimestamp", "operationId", "amount", "idempotencyKey", "status", "timestamp"],
+      "properties": {
+        "eventId": { "type": "string", "format": "uuid", "description": "Stable event ID reused by outbox retries" },
+        "eventTimestamp": { "type": "string", "format": "date-time" },
+        "operationId": { "type": "string", "format": "uuid" },
+        "amount": { "$ref": "#/definitions/Amount" },
+        "idempotencyKey": { "type": "string", "format": "uuid" },
+        "status": { "type": "string", "enum": ["SUCCESS"] },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "message": { "type": "string" }
+      }
+    },
+    "TransferCompletedEvent": {
+      "allOf": [
+        { "$ref": "#/definitions/Common" },
+        {
+          "type": "object",
+          "required": ["senderId", "recipientId"],
+          "properties": {
+            "eventType": { "type": "string", "const": "transfer.completed" },
+            "senderId": { "type": "string", "format": "uuid" },
+            "recipientId": { "type": "string", "format": "uuid" }
+          },
+          "not": { "required": ["accountId"] }
+        }
+      ]
+    },
+    "TopupCompletedEvent": {
+      "allOf": [
+        { "$ref": "#/definitions/Common" },
+        {
+          "type": "object",
+          "required": ["accountId"],
+          "properties": {
+            "eventType": { "type": "string", "const": "topup.completed" },
+            "accountId": { "type": "string", "format": "uuid" }
+          },
+          "not": { "anyOf": [{ "required": ["senderId"] }, { "required": ["recipientId"] }] }
+        }
+      ]
+    },
+    "Amount": {
+      "type": "object",
+      "required": ["value", "currencyCode"],
+      "properties": {
+        "value": { "type": "string", "pattern": "^[0-9]+\\.[0-9]{2}$", "example": "100.00" },
+        "currencyCode": { "type": "string", "pattern": "^[A-Z]{3}$", "example": "RUB" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "eventId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "eventType": "transfer.completed",
+      "eventTimestamp": "2026-12-03T10:30:00.000Z",
+      "operationId": "987e6543-e21b-34d3-c456-426614174999",
+      "senderId": "123e4567-e89b-12d3-a456-426614174000",
+      "recipientId": "987e6543-e21b-34d3-c456-426614174999",
+      "amount": { "value": "100.00", "currencyCode": "RUB" },
+      "idempotencyKey": "550e8400-e29b-41d4-a716-446655440000",
+      "status": "SUCCESS",
+      "timestamp": "2026-12-03T10:30:00.000Z"
+    },
+    {
+      "eventId": "a1b2c3d4-e5f6-7890-abcd-ef1234567891",
+      "eventType": "topup.completed",
+      "eventTimestamp": "2026-12-03T09:30:00.000Z",
+      "operationId": "987e6543-e21b-34d3-c456-426614174991",
+      "accountId": "123e4567-e89b-12d3-a456-426614174000",
+      "amount": { "value": "1000.00", "currencyCode": "RUB" },
+      "idempotencyKey": "550e8400-e29b-41d4-a716-446655440001",
+      "status": "SUCCESS",
+      "timestamp": "2026-12-03T09:30:00.000Z"
+    }
+  ]
+}

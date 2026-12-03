@@ -1,2 +1,9 @@
 .vscode/
 .idea/
+.gocache/
+.tools/
+bin/
+*.exe
+*.test
+*.log
+/tools/demo/wallet-demo

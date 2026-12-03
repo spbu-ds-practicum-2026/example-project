@@ -1,0 +1,46 @@
+namespace: /wallet/
+restapi:
+  listen: 0.0.0.0:8008
+etcd3:
+  hosts: [etcd-1:2379, etcd-2:2379, etcd-3:2379]
+bootstrap:
+  dcs:
+    ttl: 15
+    loop_wait: 2
+    retry_timeout: 4
+    maximum_lag_on_failover: 0
+    synchronous_mode: true
+    synchronous_mode_strict: true
+    synchronous_node_count: 1
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        wal_level: replica
+        hot_standby: "on"
+        wal_log_hints: "on"
+        synchronous_commit: remote_apply
+        password_encryption: scram-sha-256
+        shared_buffers: 32MB
+        work_mem: 2MB
+        max_connections: 80
+        max_wal_senders: 10
+        max_replication_slots: 10
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+  pg_hba:
+    - local all all trust
+    - host replication standby 0.0.0.0/0 scram-sha-256
+    - host all all 0.0.0.0/0 scram-sha-256
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /home/postgres/pgdata/pgroot
+  bin_dir: /usr/local/bin
+  authentication:
+    superuser:
+      username: postgres
+      password: wallet_admin
+    replication:
+      username: standby
+      password: wallet_standby
