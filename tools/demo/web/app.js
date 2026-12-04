@@ -116,6 +116,16 @@
       return `<tr tabindex="0" data-operation="${esc(row.operationId || '')}" data-event="${esc(row.eventId || '')}" aria-selected="${selected}" aria-label="Выбрать перевод ${esc(label)}"><td><strong>${esc(label)}</strong><small class="table-sub">${esc(formatTime(row.createdAt))}</small></td><td>${esc(row.shard || '—')}</td><td>${esc(row.attempts ?? '—')}</td><td>${esc(published)}</td></tr>`;
     }).join('') : '<tr><td colspan="4" class="empty">Нет записей outbox</td></tr>';
   }
+  function isRoutineRequest({ service, text }) {
+    if (/^shard-[abc]-router$/.test(service) &&
+        /^Connect from \S+ to \S+ \((?:health\/HTTP|postgres_write\/TCP)\)$/.test(text)) return true;
+
+    if (/\b(?:GET|HEAD) \/(?:health(?:z|check|-check)?|readyz?|livez?)(?:\?[^\s"]*)?(?: HTTP\/[\d.]+)?["']? (?:2\d\d|304)\b/.test(text)) return true;
+
+    // The presenter polls both balances and histories. Keep RPC failures,
+    // writes and delivery events visible even when the polling traces are hidden.
+    return /\[(?:API-Gateway|Bank-Service|Analytics-Service)\] (?:(?:Starting|Calling (?:Bank|Analytics) Service) (?:GetAccount|GetAccountOperations|ListAccountOperations)|(?:GetAccount|GetAccountOperations|ListAccountOperations) completed successfully): accountId=/.test(text);
+  }
   function renderLogs(evidence = {}) {
     const logs = Array.isArray(evidence.logs) ? evidence.logs : [];
     const readyAt = hasRealTime(state?.readyAt) ? new Date(state.readyAt).getTime() : NaN;
@@ -134,7 +144,7 @@
     els.serviceFilter.value = oldFilter === 'all' || services.includes(oldFilter) ? oldFilter : 'without-patroni';
     const selected = els.serviceFilter.value;
     function serviceMatches(log) {
-      if (selected === 'without-patroni') return !/^shard-[abc]-[1-3]$/.test(log.service);
+      if (selected === 'without-patroni') return !/^shard-[abc]-[1-3]$/.test(log.service) && !isRoutineRequest(log);
       return selected === 'all' || log.service === selected;
     }
     const visiblePreparation = prep.filter(serviceMatches);
