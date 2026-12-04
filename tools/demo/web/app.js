@@ -17,7 +17,7 @@
     events: $('#event-strip'), prepLogs: $('#prep-logs'), prepRows: $('#prep-log-rows'), toast: $('#toast'),
   };
   const labels = { idle: 'Стенд не запущен', preparing: 'Подготовка стенда', ready: 'Готов к показу', busy: 'Выполняется действие', failed: 'Нужна проверка', complete: 'Показ завершён' };
-  const initialAmounts = { full: [0, 0], T1: [0, 0], T2: [900, 100], T3: [800, 200], T4: [700, 300], T5: [600, 400] };
+  const initialAmounts = { full: [0, 0], T1: [0, 0], T2: [900, 100], T3: [800, 200], T4: [700, 300], T5: [600, 400], E2E2: [900, 100], I1: [0, 0], I2: [100, 0], I3: [10, 0], I4: [100, 0] };
   let state = null, pollTimer = null, pendingMode = null, pendingGuard = null, paused = false, toastTimer = null, lastEvents = '', requestGeneration = 0;
   let pinnedId = null, copying = false;
 
@@ -186,7 +186,7 @@
     const scenarioName = Array.from(els.scenario.options).find((option) => option.value === s.step?.scenario)?.text;
     els.stepTitle.textContent = scenarioName || (status === 'complete' ? 'Итог показа' : 'Подготовка показа');
     const details = {
-      idle: 'Выберите полный показ или отдельный сценарий T1–T5.',
+      idle: 'Выберите сценарий из плана тестирования или запустите полный показ T1–T5.',
       preparing: s.detail,
       ready: s.step?.expected,
       busy: s.detail,
@@ -216,7 +216,7 @@
     ].filter(Boolean).join(' · ');
     $('#account-b-card-meta').hidden = true;
     const shard = evidence.shardA;
-    const showShard = s.mode === 'T4' || s.step?.scenario === 'T4';
+    const showShard = ['T4', 'I4'].includes(s.mode) || ['T4', 'I4'].includes(s.step?.scenario);
     const shardLine = $('#shard-summary');
     shardLine.hidden = !showShard || !shard || (!shard.primary && !(shard.synchronous || []).length && !shard.error);
     if (!shardLine.hidden) {

@@ -12,6 +12,10 @@ services:
   shard-c-1: *demo-patroni
   shard-c-2: *demo-patroni
   shard-c-3: *demo-patroni
+  rabbitmq:
+    healthcheck:
+      # The CLI must never create a root-owned cookie before the broker boots.
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && exec su-exec rabbitmq rabbitmq-diagnostics -q ping"]
   payment-provider:
     environment:
       PAYMENT_PROVIDER_RELEASE_FILE: /tmp/wallet-demo-provider.release

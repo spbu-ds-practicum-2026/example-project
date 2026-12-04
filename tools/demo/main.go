@@ -22,6 +22,7 @@ type settings struct {
 	timeout                   time.Duration
 }
 type demoState struct {
+	movingAccount                string
 	accountA, accountB, topupID  string
 	transferIDs                  [5]string
 	operationIDs                 [5]string

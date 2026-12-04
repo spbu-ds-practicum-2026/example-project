@@ -96,7 +96,14 @@ func (a *API) Transfer(ctx context.Context, sender, recipient, key string) (stri
 	return id, err
 }
 func (a *API) TransferAttempt(ctx context.Context, sender, recipient, key string) (string, int, error) {
+	return a.TransferAmountAttempt(ctx, sender, recipient, key, "100.00")
+}
+func (a *API) TransferAmount(ctx context.Context, sender, recipient, key, amount string) (string, error) {
+	id, _, err := a.TransferAmountAttempt(ctx, sender, recipient, key, amount)
+	return id, err
+}
+func (a *API) TransferAmountAttempt(ctx context.Context, sender, recipient, key, amount string) (string, int, error) {
 	var out OperationResponse
-	code, err := a.request(ctx, http.MethodPost, "/accounts/"+url.PathEscape(sender)+"/transfers", nil, map[string]any{"transferId": key, "recipientId": recipient, "amount": Amount{Value: "100.00", CurrencyCode: "RUB"}}, &out)
+	code, err := a.request(ctx, http.MethodPost, "/accounts/"+url.PathEscape(sender)+"/transfers", nil, map[string]any{"transferId": key, "recipientId": recipient, "amount": Amount{Value: amount, CurrencyCode: "RUB"}}, &out)
 	return out.OperationID, code, err
 }

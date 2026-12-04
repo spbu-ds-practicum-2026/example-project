@@ -15,11 +15,13 @@ type Amount struct {
 	CurrencyCode string `json:"currencyCode"`
 }
 type Operation struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Direction string `json:"direction"`
-	Timestamp string `json:"timestamp"`
-	Amount    Amount `json:"amount"`
+	SenderID    string `json:"senderId,omitempty"`
+	RecipientID string `json:"recipientId,omitempty"`
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Direction   string `json:"direction"`
+	Timestamp   string `json:"timestamp"`
+	Amount      Amount `json:"amount"`
 }
 
 func verifyHistory(actual, expected []Operation) error {
@@ -45,6 +47,9 @@ func verifyHistory(actual, expected []Operation) error {
 		}
 		if got.Type != wantOp.Type || got.Direction != wantOp.Direction {
 			return fmt.Errorf("operation %s type/direction %s/%s, want %s/%s", got.ID, got.Type, got.Direction, wantOp.Type, wantOp.Direction)
+		}
+		if (wantOp.SenderID != "" && got.SenderID != wantOp.SenderID) || (wantOp.RecipientID != "" && got.RecipientID != wantOp.RecipientID) {
+			return fmt.Errorf("operation %s participants %s → %s, expected %s → %s", got.ID, got.SenderID, got.RecipientID, wantOp.SenderID, wantOp.RecipientID)
 		}
 		if got.Amount.CurrencyCode != wantOp.Amount.CurrencyCode || !sameAmount(got.Amount.Value, wantOp.Amount.Value) {
 			return fmt.Errorf("operation %s amount %s %s, want %s %s", got.ID, got.Amount.Value, got.Amount.CurrencyCode, wantOp.Amount.Value, wantOp.Amount.CurrencyCode)

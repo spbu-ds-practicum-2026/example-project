@@ -15,12 +15,23 @@
     <div class="top-actions">
       <label class="scenario-picker"><span class="sr-only">Сценарий</span>
         <select id="scenario-select" aria-label="Выбрать сценарий">
-          <option value="full">Полный показ T1–T5</option>
-          <option value="T1">T1 · Потерянный ответ</option>
-          <option value="T2">T2 · Outbox и брокер</option>
-          <option value="T3">T3 · Повторная доставка</option>
-          <option value="T4">T4 · Выборы мастера</option>
-          <option value="T5">T5 · Перенос шарда</option>
+          <option value="full">Полный показ · T1–T5</option>
+          <optgroup label="Сквозные сценарии">
+            <option value="T1">E2E 1 · Потерянный ответ (T1)</option>
+            <option value="E2E2">E2E 2 · Отключение брокера (T2 и T3)</option>
+            <option value="T4">E2E 3 · Отказ мастера (T4)</option>
+            <option value="T5">E2E 4 · Добавление шарда (T5)</option>
+          </optgroup>
+          <optgroup label="Отдельные переводы E2E 2">
+            <option value="T2">T2 · Перевод при отключённом брокере</option>
+            <option value="T3">T3 · Доставка накопленных событий</option>
+          </optgroup>
+          <optgroup label="Интеграционные тесты">
+            <option value="I1">I1 · восстановление пополнения · 0/0 ₽</option>
+            <option value="I2">I2 · повторная доставка · 100/0 ₽</option>
+            <option value="I3">I3 · параллельный перевод · 10/0 ₽</option>
+            <option value="I4">I4 · перевод во время переноса · 100/0 ₽</option>
+          </optgroup>
         </select>
       </label>
       <button id="start-button" class="button button-primary">Начать показ</button>
@@ -47,7 +58,7 @@
     </section>
 
     <section class="step-panel" id="step-panel" aria-live="polite">
-      <div class="step-copy"><div class="status-line"><span class="status-dot" id="status-dot"></span><span id="status-label">Стенд не запущен</span></div><h2 id="step-title">Подготовьте показ</h2><p id="step-detail">Выберите полный показ или отдельный сценарий T1–T5.</p><p id="shard-summary" class="infra-detail" hidden></p></div>
+      <div class="step-copy"><div class="status-line"><span class="status-dot" id="status-dot"></span><span id="status-label">Стенд не запущен</span></div><h2 id="step-title">Подготовьте показ</h2><p id="step-detail">Выберите сценарий из плана тестирования или запустите полный показ T1–T5.</p><p id="shard-summary" class="infra-detail" hidden></p></div>
       <button id="step-button" class="button button-primary step-button" hidden disabled>Выполнить шаг</button>
     </section>
     <section class="result-grid" id="result-grid" hidden>

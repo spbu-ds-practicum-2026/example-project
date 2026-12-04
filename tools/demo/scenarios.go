@@ -323,8 +323,8 @@ func verifyFinal(ctx context.Context, c Compose, api *API, provider string, s de
 		if s.operationIDs[i] == "" {
 			return fmt.Errorf("T%d operation ID is missing", i+1)
 		}
-		wantA = append(wantA, Operation{ID: s.operationIDs[i], Type: "Transfer", Direction: "DEBIT", Amount: Amount{Value: "100.00", CurrencyCode: "RUB"}})
-		wantB = append(wantB, Operation{ID: s.operationIDs[i], Type: "Transfer", Direction: "CREDIT", Amount: Amount{Value: "100.00", CurrencyCode: "RUB"}})
+		wantA = append(wantA, Operation{ID: s.operationIDs[i], SenderID: s.accountA, RecipientID: s.accountB, Type: "Transfer", Direction: "DEBIT", Amount: Amount{Value: "100.00", CurrencyCode: "RUB"}})
+		wantB = append(wantB, Operation{ID: s.operationIDs[i], SenderID: s.accountA, RecipientID: s.accountB, Type: "Transfer", Direction: "CREDIT", Amount: Amount{Value: "100.00", CurrencyCode: "RUB"}})
 	}
 	for _, tc := range []struct {
 		id   string
@@ -519,7 +519,7 @@ func waitMemberStreaming(ctx context.Context, c Compose, shard, name string, tim
 	})
 }
 func assertOldPrimaryFenced(ctx context.Context, c Compose, service, account string) error {
-	_, err := c.run(ctx, "exec", "-T", "-e", "PGPASSWORD=wallet_admin", service, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "bank_db", "-v", "ON_ERROR_STOP=1", "-c", fmt.Sprintf("UPDATE accounts SET balance_value=balance_value WHERE id='%s'", account))
+	_, err := c.run(ctx, "exec", "-T", "-u", "postgres", service, "psql", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "bank_db", "-v", "ON_ERROR_STOP=1", "-c", fmt.Sprintf("UPDATE accounts SET balance_value=balance_value WHERE id='%s'", account))
 	if err == nil {
 		return fmt.Errorf("old primary %s accepted a direct write after rejoining", service)
 	}

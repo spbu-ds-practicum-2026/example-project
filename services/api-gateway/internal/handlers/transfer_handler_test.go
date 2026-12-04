@@ -440,6 +440,7 @@ func TestTransferBetweenAccounts_UsesTransferIDFromBodyWithoutHeader(t *testing.
 func TestGetAccountOperations_Success(t *testing.T) {
 	// Setup mock analytics gRPC server
 	accountID := uuid.New()
+	recipientID := uuid.New()
 	op1ID := uuid.New()
 	op2ID := uuid.New()
 	timestamp1 := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
@@ -458,7 +459,7 @@ func TestGetAccountOperations_Success(t *testing.T) {
 						Id:        op1ID.String(),
 						Type:      analytics_v1.OperationType_TRANSFER,
 						Timestamp: timestamp1,
-						Details:   &analytics_v1.Operation_Transfer{Transfer: &analytics_v1.TransferOperation{SenderId: accountID.String(), RecipientId: uuid.NewString()}},
+						Details:   &analytics_v1.Operation_Transfer{Transfer: &analytics_v1.TransferOperation{SenderId: accountID.String(), RecipientId: recipientID.String()}},
 						Amount: &analytics_v1.Amount{
 							Value:        "100.00",
 							CurrencyCode: "RUB",
@@ -502,6 +503,27 @@ func TestGetAccountOperations_Success(t *testing.T) {
 	// Verify response
 	if w.Code != http.StatusOK {
 		t.Errorf("Expected status code %d, got %d", http.StatusOK, w.Code)
+	}
+	var jsonResp struct {
+		Content []map[string]json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &jsonResp); err != nil {
+		t.Fatalf("Failed to decode response JSON: %v", err)
+	}
+	var senderInResponse, recipientInResponse string
+	if len(jsonResp.Content) == 0 || json.Unmarshal(jsonResp.Content[0]["senderId"], &senderInResponse) != nil || json.Unmarshal(jsonResp.Content[0]["recipientId"], &recipientInResponse) != nil {
+		t.Fatalf("Transfer history JSON must include senderId and recipientId: %s", w.Body.String())
+	}
+	if senderInResponse != accountID.String() || recipientInResponse != recipientID.String() {
+		t.Errorf("Expected transfer participants %s -> %s, got %s -> %s", accountID, recipientID, senderInResponse, recipientInResponse)
+	}
+	if len(jsonResp.Content) > 1 {
+		if _, present := jsonResp.Content[1]["senderId"]; present {
+			t.Errorf("Top-up history JSON unexpectedly contains senderId: %s", w.Body.String())
+		}
+		if _, present := jsonResp.Content[1]["recipientId"]; present {
+			t.Errorf("Top-up history JSON unexpectedly contains recipientId: %s", w.Body.String())
+		}
 	}
 
 	var resp models.GetOperationsResponse

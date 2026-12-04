@@ -41,8 +41,8 @@ func TestCheckConsoleBaselineChecksBothBalancesAndExactKnownHistory(t *testing.T
 	const accountA, accountB = "account-a", "account-b"
 	const topup, transfer = "topup-1", "transfer-1"
 	state := demoState{accountA: accountA, accountB: accountB, topupID: topup, operationIDs: [5]string{transfer}}
-	a := []Operation{{ID: topup, Type: "Topup", Direction: "CREDIT", Amount: Amount{"1000.00", "RUB"}}, {ID: transfer, Type: "Transfer", Direction: "DEBIT", Amount: Amount{"100.00", "RUB"}}}
-	b := []Operation{{ID: transfer, Type: "Transfer", Direction: "CREDIT", Amount: Amount{"100.00", "RUB"}}}
+	a := []Operation{{ID: topup, Type: "Topup", Direction: "CREDIT", Amount: Amount{"1000.00", "RUB"}}, {ID: transfer, SenderID: accountA, RecipientID: accountB, Type: "Transfer", Direction: "DEBIT", Amount: Amount{"100.00", "RUB"}}}
+	b := []Operation{{ID: transfer, SenderID: accountA, RecipientID: accountB, Type: "Transfer", Direction: "CREDIT", Amount: Amount{"100.00", "RUB"}}}
 	if err := checkConsoleBaseline(state, "900.00", "100.00", a, b, "900.00", "100.00", 2, 1); err != nil {
 		t.Fatalf("valid baseline rejected: %v", err)
 	}

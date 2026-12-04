@@ -212,6 +212,7 @@ func (h *Handler) GetAccountOperations(w http.ResponseWriter, r *http.Request, a
 		// Convert operation type
 		var opType models.OperationType
 		direction := models.OperationDirectionCREDIT
+		var transferDetails *analytics_v1.TransferOperation
 		switch grpcOp.Type {
 		case analytics_v1.OperationType_TOPUP:
 			opType = models.Topup
@@ -222,6 +223,7 @@ func (h *Handler) GetAccountOperations(w http.ResponseWriter, r *http.Request, a
 				sendErrorResponse(w, http.StatusInternalServerError, "INVALID_RESPONSE", "Missing transfer participants in analytics response", "")
 				return
 			}
+			transferDetails = details
 			switch accountId.String() {
 			case details.SenderId:
 				direction = models.OperationDirectionDEBIT
@@ -246,6 +248,36 @@ func (h *Handler) GetAccountOperations(w http.ResponseWriter, r *http.Request, a
 				Value:        grpcOp.Amount.Value,
 				CurrencyCode: grpcOp.Amount.CurrencyCode,
 			},
+		}
+		if transferDetails != nil {
+			senderID, err := uuid.Parse(transferDetails.SenderId)
+			if err != nil {
+				sendErrorResponse(w, http.StatusInternalServerError, "INVALID_RESPONSE", "Invalid sender account ID in analytics response", err.Error())
+				return
+			}
+			recipientID, err := uuid.Parse(transferDetails.RecipientId)
+			if err != nil {
+				sendErrorResponse(w, http.StatusInternalServerError, "INVALID_RESPONSE", "Invalid recipient account ID in analytics response", err.Error())
+				return
+			}
+			if err := operation.FromTransferOperation(models.TransferOperation{
+				Amount: models.Amount{
+					Value:        grpcOp.Amount.Value,
+					CurrencyCode: grpcOp.Amount.CurrencyCode,
+				},
+				Direction:   models.TransferOperationDirection(direction),
+				Id:          opID,
+				RecipientId: recipientID,
+				SenderId:    senderID,
+				Timestamp:   timestamp,
+				Type:        opType,
+			}); err != nil {
+				sendErrorResponse(w, http.StatusInternalServerError, "INVALID_RESPONSE", "Failed to encode transfer operation", err.Error())
+				return
+			}
+			// The union helper sets its discriminator to TransferOperation; keep the
+			// public history type value consistent with the existing API (Transfer).
+			operation.Type = opType
 		}
 
 		operations = append(operations, operation)

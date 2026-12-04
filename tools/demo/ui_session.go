@@ -17,8 +17,17 @@ type uiLabDriver interface {
 }
 
 func (l *consoleLab) observationTarget() uiObserveTarget {
+	labels := map[string]string{l.topupKey: "Пополнение"}
+	switch l.mode {
+	case "I2", "I3", "I4":
+		labels[l.state.transferIDs[0]] = l.mode
+	default:
+		for i, key := range l.state.transferIDs {
+			labels[key] = fmt.Sprintf("T%d", i+1)
+		}
+	}
 	return uiObserveTarget{Compose: l.c, Gateway: l.api.BaseURL, Provider: l.provider,
-		AccountA: l.state.accountA, AccountB: l.state.accountB, Keys: l.state.transferIDs, TopupKey: l.topupKey}
+		AccountA: l.state.accountA, AccountB: l.state.accountB, Labels: labels}
 }
 
 type labFactory func(context.Context, settings, string) (uiLabDriver, error)

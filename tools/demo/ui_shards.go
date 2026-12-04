@@ -196,6 +196,10 @@ func (l *consoleLab) containerState(ctx context.Context, service string) (string
 }
 
 func (l *consoleLab) beginShardMove(ctx context.Context) (string, error) {
+	movingAccount := l.state.movingAccount
+	if movingAccount == "" {
+		movingAccount = l.state.accountB
+	}
 	l.shards.mu.Lock()
 	previousDone, previousFile := l.shards.moveDone, l.shards.moveReleaseFile
 	l.shards.mu.Unlock()
@@ -209,7 +213,7 @@ func (l *consoleLab) beginShardMove(ctx context.Context) (string, error) {
 			// A stopped process also leaves a durable route fence. Starting
 			// another mover here would skip its first-entry hook and release B
 			// before the lecturer sends T5. Resume it only in finish-move.
-			return "Для счёта Б сохранена фаза STARTED. Можно отправить T5.", nil
+			return fmt.Sprintf("Для счёта %s сохранена фаза STARTED. Можно отправить перевод между контрольными счетами.", movingAccount), nil
 		case "":
 			select {
 			case <-previousDone:
@@ -219,7 +223,7 @@ func (l *consoleLab) beginShardMove(ctx context.Context) (string, error) {
 			if err := l.waitMoveStarted(ctx); err != nil {
 				return "", err
 			}
-			return "Перенос счёта Б достиг фазы STARTED.", nil
+			return fmt.Sprintf("Перенос счёта %s достиг фазы STARTED.", movingAccount), nil
 		default:
 			return "", fmt.Errorf("перенос уже в фазе %s. Чтобы отправить T5 в фазе STARTED, запустите сценарий заново", phase)
 		}
@@ -233,7 +237,7 @@ func (l *consoleLab) beginShardMove(ctx context.Context) (string, error) {
 	}); err != nil {
 		return "", fmt.Errorf("ожидание схемы shard-c: %w", err)
 	}
-	file := "/tmp/wallet-shardctl-release-" + strings.ReplaceAll(l.state.accountB, "-", "")
+	file := "/tmp/wallet-shardctl-release-" + strings.ReplaceAll(movingAccount, "-", "")
 	if _, err := l.c.run(ctx, "exec", "-T", "--index", "1", "bank-service", "rm", "-f", file); err != nil {
 		return "", err
 	}
@@ -248,14 +252,17 @@ func (l *consoleLab) beginShardMove(ctx context.Context) (string, error) {
 	if err := l.waitMoveStarted(ctx); err != nil {
 		return "", fmt.Errorf("перенос не достиг сохранённой фазы STARTED: %w", err)
 	}
-	return fmt.Sprintf("Счёт Б закреплён в фазе STARTED с %s. Команда ждёт отдельного шага; можно обсуждать состояние без ограничения по времени.", time.Now().Format(time.RFC3339)), nil
+	return fmt.Sprintf("Счёт %s закреплён в фазе STARTED с %s. Команда ждёт отдельного шага; можно обсуждать состояние без ограничения по времени.", movingAccount, time.Now().Format(time.RFC3339)), nil
 }
 
 func (l *consoleLab) startShardMoveJob(file string) {
 	done := make(chan struct{})
 	l.shards.mu.Lock()
 	l.shards.moveDone, l.shards.moveResult = done, shardJobResult{}
-	accountB := l.state.accountB
+	accountB := l.state.movingAccount
+	if accountB == "" {
+		accountB = l.state.accountB
+	}
 	l.shards.mu.Unlock()
 	go func() {
 		out, err := l.c.run(l.life, "exec", "-T", "--index", "1", "bank-service", "wallet-shardctl", "rebalance", "--add", "shard-c", "--hold-after-started-file="+file, "--hold-after-started-account="+accountB)
@@ -271,7 +278,11 @@ func canResumeMove(phase string, commandErr error) bool {
 }
 
 func (l *consoleLab) movePhase(ctx context.Context) (string, error) {
-	return l.c.SQL(ctx, "shard-a-router", fmt.Sprintf("SELECT phase FROM shard_moves WHERE account_id='%s'", l.state.accountB))
+	account := l.state.movingAccount
+	if account == "" {
+		account = l.state.accountB
+	}
+	return l.c.SQL(ctx, "shard-a-router", fmt.Sprintf("SELECT phase FROM shard_moves WHERE account_id='%s'", account))
 }
 
 func (l *consoleLab) waitMoveStarted(ctx context.Context) error {
@@ -310,16 +321,15 @@ func (l *consoleLab) sendShardT5(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("T5 отклонён постоянно во время переноса: HTTP %d: %w", status, requestErr)
 }
 
-func (l *consoleLab) finishShardMove(ctx context.Context) (string, error) {
+func (l *consoleLab) releaseShardMove(ctx context.Context) (shardJobResult, error) {
 	l.shards.mu.Lock()
-	done, file, started, sent := l.shards.moveDone, l.shards.moveReleaseFile, l.shards.moveStarted, l.shards.t5SentAt
-	firstOp := l.shards.t5FirstOperation
+	done, file := l.shards.moveDone, l.shards.moveReleaseFile
 	l.shards.mu.Unlock()
-	if done == nil || sent.IsZero() {
-		return "", fmt.Errorf("сначала отправьте T5 во время STARTED")
+	if done == nil {
+		return shardJobResult{}, fmt.Errorf("сначала приостановите перенос")
 	}
 	if _, err := l.c.run(ctx, "exec", "-T", "--index", "1", "bank-service", "touch", file); err != nil {
-		return "", fmt.Errorf("разрешить продолжение переноса: %w", err)
+		return shardJobResult{}, fmt.Errorf("разрешить продолжение переноса: %w", err)
 	}
 	var result shardJobResult
 	select {
@@ -328,12 +338,12 @@ func (l *consoleLab) finishShardMove(ctx context.Context) (string, error) {
 		result = l.shards.moveResult
 		l.shards.mu.Unlock()
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return shardJobResult{}, ctx.Err()
 	}
 	for retries := 0; result.err != nil && retries < 3; retries++ {
 		phase, phaseErr := l.movePhase(ctx)
 		if phaseErr != nil {
-			return "", phaseErr
+			return shardJobResult{}, phaseErr
 		}
 		if phase == "CLEANED" {
 			// The exec client can lose its final reply after the commit.
@@ -342,7 +352,7 @@ func (l *consoleLab) finishShardMove(ctx context.Context) (string, error) {
 			break
 		}
 		if !canResumeMove(phase, result.err) {
-			return "", fmt.Errorf("команда переноса: %w: %s", result.err, result.output)
+			return shardJobResult{}, fmt.Errorf("команда переноса: %w: %s", result.err, result.output)
 		}
 		l.startShardMoveJob(file)
 		l.shards.mu.Lock()
@@ -354,11 +364,26 @@ func (l *consoleLab) finishShardMove(ctx context.Context) (string, error) {
 			result = l.shards.moveResult
 			l.shards.mu.Unlock()
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return shardJobResult{}, ctx.Err()
 		}
 	}
 	if result.err != nil {
-		return "", fmt.Errorf("команда переноса после повторов: %w: %s", result.err, result.output)
+		return shardJobResult{}, fmt.Errorf("команда переноса после повторов: %w: %s", result.err, result.output)
+	}
+	return result, nil
+}
+
+func (l *consoleLab) finishShardMove(ctx context.Context) (string, error) {
+	l.shards.mu.Lock()
+	started, sent := l.shards.moveStarted, l.shards.t5SentAt
+	firstOp := l.shards.t5FirstOperation
+	l.shards.mu.Unlock()
+	if sent.IsZero() {
+		return "", fmt.Errorf("сначала отправьте T5 во время STARTED")
+	}
+	result, err := l.releaseShardMove(ctx)
+	if err != nil {
+		return "", err
 	}
 	if !sent.Before(result.finished) {
 		return "", fmt.Errorf("T5 отправлен после завершения переноса")

@@ -8,9 +8,8 @@ import (
 )
 
 func TestParseUIOutboxCorrelatesScenarioAndShard(t *testing.T) {
-	var keys [5]string
-	keys[1] = "transfer-key-t2"
-	rows, err := parseUIOutbox("event-1|operation-1|2026-12-04 10:11:12+00|3|2026-12-04 10:11:20+00|transfer-key-t2\n", "shard-B", keys, "")
+	labels := map[string]string{"transfer-key-t2": "T2"}
+	rows, err := parseUIOutbox("event-1|operation-1|2026-12-04 10:11:12+00|3|2026-12-04 10:11:20+00|transfer-key-t2\n", "shard-B", labels)
 	if err != nil {
 		t.Fatal(err)
 	}

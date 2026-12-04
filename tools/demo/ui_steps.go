@@ -25,14 +25,39 @@ var presentationSteps = []uiStep{
 	{"verify-final", "T5", "Сверить итог показа", "Одно пополнение, пять списаний и пять соответствующих зачислений."},
 }
 
+var integrationSteps = []uiStep{
+	{"i1-charge", "I1", "Списать с карты и остановить адаптер", "Карта списала 100 ₽ один раз. На счёте А ещё 0 ₽."},
+	{"i1-recover", "I1", "Запустить адаптер и повторить пополнение", "Одно списание с карты, одно пополнение в Bank и 100 ₽ на А."},
+	{"i2-send", "I2", "Перевести 100 ₽ и остановить Analytics до ACK", "Перевод записан в ClickHouse. RabbitMQ ещё ждёт подтверждения."},
+	{"i2-recover", "I2", "Возобновить потребителя", "Analytics подтвердит повторную доставку. В каждой истории одна запись перевода."},
+	{"i3-repeat", "I3", "Отправить восемь параллельных запросов", "Все восемь ответов содержат один operationId. На А 9 ₽, на Б 1 ₽."},
+	{"i4-pause", "I4", "Начать перенос третьего счёта", "Перенос приостановлен в фазе STARTED. А и Б остаются у прежних владельцев."},
+	{"i4-transfer", "I4", "Перевести 30 ₽ между А и Б", "Bank завершит перевод до возобновления переноса. На А 70 ₽, на Б 30 ₽."},
+	{"i4-resume", "I4", "Завершить перенос и повторить перевод", "Повтор вернёт прежний operationId. На А останется 70 ₽, на Б 30 ₽."},
+}
+
 func stepsFor(mode string) []uiStep {
 	if mode == "full" {
 		return presentationSteps
 	}
+	if mode == "E2E2" {
+		var steps []uiStep
+		for _, step := range presentationSteps {
+			switch step.ID {
+			case "stop-broker", "send-t2", "send-t3":
+				step.Scenario = mode
+				steps = append(steps, step)
+			}
+		}
+		steps = append(steps, uiStep{"restore-broker", "E2E2", "Восстановить связь с RabbitMQ", "Без новых переводов обе истории догонят балансы. Каждому из T2 и T3 соответствует одно списание и одно зачисление."})
+		return steps
+	}
 	var steps []uiStep
-	for _, step := range presentationSteps {
-		if step.Scenario == mode {
-			steps = append(steps, step)
+	for _, group := range [][]uiStep{presentationSteps, integrationSteps} {
+		for _, step := range group {
+			if step.Scenario == mode {
+				steps = append(steps, step)
+			}
 		}
 	}
 	return steps
@@ -44,7 +69,13 @@ type uiCheckpoint struct{ a, b, historyA, historyB int }
 
 func initialCheckpoint(mode string) uiCheckpoint {
 	switch mode {
-	case "T2":
+	case "I2":
+		return uiCheckpoint{100, 0, 1, 0}
+	case "I4":
+		return uiCheckpoint{100, 0, 0, 0}
+	case "I3":
+		return uiCheckpoint{10, 0, 0, 0}
+	case "T2", "E2E2":
 		return uiCheckpoint{900, 100, 2, 1}
 	case "T3":
 		return uiCheckpoint{800, 200, 2, 1}
@@ -71,7 +102,17 @@ func afterStep(id string, before uiCheckpoint) uiCheckpoint {
 		return uiCheckpoint{700, 300, 2, 1}
 	case "start-broker":
 		return uiCheckpoint{700, 300, -1, -1}
-	case "start-analytics":
+	case "i1-recover":
+		return uiCheckpoint{100, 0, 1, 0}
+	case "i2-send":
+		return uiCheckpoint{0, 100, -1, -1}
+	case "i2-recover":
+		return uiCheckpoint{0, 100, 2, 1}
+	case "i3-repeat":
+		return uiCheckpoint{9, 1, 1, 1}
+	case "i4-transfer", "i4-resume":
+		return uiCheckpoint{70, 30, 1, 1}
+	case "start-analytics", "restore-broker":
 		return initialCheckpoint("T4")
 	case "send-t4":
 		return uiCheckpoint{600, 400, -1, -1}

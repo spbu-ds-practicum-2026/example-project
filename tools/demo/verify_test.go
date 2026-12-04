@@ -54,3 +54,14 @@ func TestRedeliveryMustCorrelateOperationOnSameLogLine(t *testing.T) {
 		t.Fatal("separate log lines were incorrectly correlated")
 	}
 }
+
+func TestHistoryChecksBothTransferParticipants(t *testing.T) {
+	expected := Operation{ID: "op", Type: "Transfer", Direction: "CREDIT", SenderID: "A", RecipientID: "B", Amount: Amount{"100.00", "RUB"}}
+	for _, mutate := range []func(*Operation){func(op *Operation) { op.SenderID = "C" }, func(op *Operation) { op.RecipientID = "" }} {
+		actual := expected
+		mutate(&actual)
+		if verifyHistory([]Operation{actual}, []Operation{expected}) == nil {
+			t.Fatal("history attributed a transfer to the wrong accounts")
+		}
+	}
+}

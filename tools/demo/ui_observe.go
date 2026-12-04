@@ -78,8 +78,7 @@ type uiLogEvidence struct {
 type uiObserveTarget struct {
 	Compose                               Compose
 	Gateway, Provider, AccountA, AccountB string
-	Keys                                  [5]string
-	TopupKey                              string
+	Labels                                map[string]string
 	Since                                 time.Time
 }
 
@@ -220,7 +219,7 @@ func observeOutbox(ctx context.Context, t uiObserveTarget, prev uiEvidence) ([]u
 			raw, err := t.Compose.SQL(read, name+"-router", query)
 			result := shardRead{shard: name, err: err}
 			if err == nil {
-				result.rows, result.err = parseUIOutbox(raw, name, t.Keys, t.TopupKey)
+				result.rows, result.err = parseUIOutbox(raw, name, t.Labels)
 			}
 			ch <- result
 		}()
@@ -252,7 +251,7 @@ func observeOutbox(ctx context.Context, t uiObserveTarget, prev uiEvidence) ([]u
 	return rows, at, "Outbox временно недоступен: " + strings.Join(failed, ", ") + "."
 }
 
-func parseUIOutbox(raw, shard string, keys [5]string, topupKey string) ([]uiOutboxEvidence, error) {
+func parseUIOutbox(raw, shard string, labels map[string]string) ([]uiOutboxEvidence, error) {
 	var rows []uiOutboxEvidence
 	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
 		if line == "" {
@@ -266,16 +265,7 @@ func parseUIOutbox(raw, shard string, keys [5]string, topupKey string) ([]uiOutb
 		if err != nil {
 			return nil, err
 		}
-		name := ""
-		if topupKey != "" && p[5] == topupKey {
-			name = "Пополнение"
-		}
-		for i, k := range keys {
-			if k != "" && k == p[5] {
-				name = fmt.Sprintf("T%d", i+1)
-			}
-		}
-		rows = append(rows, uiOutboxEvidence{ID: p[0], EventID: p[0], OperationID: p[1], Scenario: name, Shard: shard, CreatedAt: p[2], Attempts: n, PublishedAt: p[4]})
+		rows = append(rows, uiOutboxEvidence{ID: p[0], EventID: p[0], OperationID: p[1], Scenario: labels[p[5]], Shard: shard, CreatedAt: p[2], Attempts: n, PublishedAt: p[4]})
 	}
 	return rows, nil
 }

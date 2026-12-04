@@ -33,7 +33,7 @@ type consoleLab struct {
 func newConsoleLab(life context.Context, s settings, mode string) (*consoleLab, error) {
 	mode = strings.ToUpper(strings.TrimSpace(mode))
 	switch mode {
-	case "FULL", "T1", "T2", "T3", "T4", "T5":
+	case "FULL", "T1", "T2", "T3", "T4", "T5", "E2E2", "I1", "I2", "I3", "I4":
 	default:
 		return nil, fmt.Errorf("unknown demo mode %q", mode)
 	}
@@ -47,6 +47,11 @@ func newConsoleLab(life context.Context, s settings, mode string) (*consoleLab, 
 	if err != nil {
 		return nil, err
 	}
+	if mode == "I3" || mode == "I4" {
+		if err := configureBankCase(&state, mode); err != nil {
+			return nil, err
+		}
+	}
 	topupKey, err := newUUID()
 	if err != nil {
 		return nil, err
@@ -57,6 +62,9 @@ func newConsoleLab(life context.Context, s settings, mode string) (*consoleLab, 
 	}}
 	if mode == "FULL" || mode == "T3" {
 		c.Env = append(c.Env, fmt.Sprintf("ANALYTICS_STOP_AFTER_INSERT_EVENT_ID=%s", state.transferIDs[1]))
+	}
+	if mode == "I2" {
+		c.Env = append(c.Env, fmt.Sprintf("ANALYTICS_STOP_AFTER_INSERT_EVENT_ID=%s", state.transferIDs[0]))
 	}
 	api := NewAPI(fmt.Sprintf("http://127.0.0.1:%d", s.gatewayPort))
 	return &consoleLab{c: c, api: api, state: state, provider: fmt.Sprintf("http://127.0.0.1:%d", s.providerPort), apiPort: s.gatewayPort, topupKey: topupKey, life: life, mode: mode}, nil
@@ -96,11 +104,26 @@ func (l *consoleLab) Prepare(ctx context.Context, report func(string)) error {
 	if err := waitHealth(ctx, l.api, l.provider); err != nil {
 		return err
 	}
+	if err := l.prepareAccounts(ctx, progress); err != nil {
+		return err
+	}
+	l.prepared = true
+	progress("Проверены исходные балансы, история и состояние сервисов.")
+	return nil
+}
+
+func (l *consoleLab) prepareAccounts(ctx context.Context, progress func(string)) error {
+	if l.mode == "I3" || l.mode == "I4" {
+		return l.prepareBankCase(ctx)
+	}
 	if err := seedAccounts(ctx, l.c, l.state); err != nil {
 		return err
 	}
 	if err := verifyInitialPlacement(ctx, l.c, l.api, &l.state); err != nil {
 		return err
+	}
+	if l.mode == "I1" || l.mode == "I2" {
+		return l.prepareRecoveryCase(ctx)
 	}
 	if l.mode != "FULL" && l.mode != "T1" {
 		progress("Выполняется пополнение и проверяется одно списание с карты")
@@ -116,12 +139,7 @@ func (l *consoleLab) Prepare(ctx context.Context, report func(string)) error {
 			return fmt.Errorf("исходное состояние карты %+v, ожидается 1 000 ₽ и ноль списаний", card)
 		}
 	}
-	if err := l.prepareEntry(ctx, progress); err != nil {
-		return err
-	}
-	l.prepared = true
-	progress("Проверены исходные балансы, история и состояние сервисов.")
-	return nil
+	return l.prepareEntry(ctx, progress)
 }
 
 func (l *consoleLab) prepareEntry(ctx context.Context, progress func(string)) error {
@@ -132,7 +150,7 @@ func (l *consoleLab) prepareEntry(ctx context.Context, progress func(string)) er
 	if err := l.sendTransfer(ctx, 0, "900.00", "100.00"); err != nil {
 		return fmt.Errorf("подготовка истории T1: %w", err)
 	}
-	if l.mode == "T2" {
+	if l.mode == "T2" || l.mode == "E2E2" {
 		return l.verifyBaseline(ctx, "900.00", "100.00", 2, 1)
 	}
 	if l.mode == "T3" {
@@ -204,7 +222,7 @@ func checkConsoleBaseline(state demoState, actualA, actualB string, historyAActu
 		if id == "" {
 			return fmt.Errorf("неизвестен ID операции T%d", i+1)
 		}
-		op := Operation{ID: id, Type: "Transfer", Direction: "DEBIT", Amount: Amount{"100.00", "RUB"}}
+		op := Operation{ID: id, SenderID: state.accountA, RecipientID: state.accountB, Type: "Transfer", Direction: "DEBIT", Amount: Amount{"100.00", "RUB"}}
 		wantA = append(wantA, op)
 		op.Direction = "CREDIT"
 		wantB = append(wantB, op)
@@ -390,7 +408,27 @@ func (l *consoleLab) Step(ctx context.Context, id string) (string, error) {
 	if l.closed || !l.prepared {
 		return "", fmt.Errorf("demo lab is not prepared")
 	}
+	switch l.mode {
+	case "I1", "I2":
+		return l.recoveryCaseStep(ctx, id)
+	case "I3", "I4":
+		return l.bankCaseStep(ctx, id)
+	}
 	switch id {
+	case "restore-broker":
+		if err := l.c.stream(ctx, "start", "rabbitmq"); err != nil {
+			return "", err
+		}
+		if err := waitOutboxPublished(ctx, l.c, l.state.transferIDs[1:3]); err != nil {
+			return "", err
+		}
+		if err := l.verifyConverged(ctx, 1, 2); err != nil {
+			return "", err
+		}
+		if err := l.verifyBaseline(ctx, "700.00", "300.00", 4, 3); err != nil {
+			return "", err
+		}
+		return "После восстановления RabbitMQ оба события опубликованы. T2 и T3 видны ровно по одному разу в каждой истории. Балансы А и Б — 700 ₽ и 300 ₽.", nil
 	case "topup":
 		if l.state.topupID == "" {
 			if err := runAdapterRecoveryWithKey(ctx, l.c, l.api, l.provider, &l.state, l.topupKey); err != nil {
@@ -449,12 +487,12 @@ func (l *consoleLab) Step(ctx context.Context, id string) (string, error) {
 		}
 		return fmt.Sprintf("Повтор вернул ту же операцию %s. У А 900 ₽, у Б 100 ₽.", op), nil
 	case "stop-broker":
-		if l.mode != "T2" && l.mode != "FULL" {
+		if l.mode != "T2" && l.mode != "FULL" && l.mode != "E2E2" {
 			return "", fmt.Errorf("broker-stop action is only available in T2")
 		}
 		return "RabbitMQ остановлен. Счета доступны через Gateway.", l.c.stream(ctx, "stop", "-t", "0", "rabbitmq")
 	case "send-t2":
-		if l.mode != "T2" && l.mode != "FULL" {
+		if l.mode != "T2" && l.mode != "FULL" && l.mode != "E2E2" {
 			return "", fmt.Errorf("T2 is not active in mode %s", l.mode)
 		}
 		if err := l.sendPendingTransfer(ctx, 1, "800.00", "200.00"); err != nil {
@@ -465,7 +503,7 @@ func (l *consoleLab) Step(ctx context.Context, id string) (string, error) {
 		}
 		return "Bank провёл T2. У А 800 ₽, у Б 200 ₽. Событие T2 ожидает публикации в outbox.", nil
 	case "send-t3":
-		if l.mode != "T3" && l.mode != "FULL" {
+		if l.mode != "T3" && l.mode != "FULL" && l.mode != "E2E2" {
 			return "", fmt.Errorf("T3 is not active in mode %s", l.mode)
 		}
 		if err := l.sendPendingTransfer(ctx, 2, "700.00", "300.00"); err != nil {
