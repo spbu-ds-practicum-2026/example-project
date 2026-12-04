@@ -46,4 +46,6 @@ demo:
 	go -C tools/demo run -buildvcs=false . $(ARGS)
 
 demo-ui:
-	go -C tools/demo run -buildvcs=false . -ui -port 18180 -provider-port 18154 $(ARGS)
+	@mkdir -p "$(TOOLS)"
+	@go -C tools/demo build -buildvcs=false -o "$(TOOLS)/wallet-demo-ui" .
+	"$(TOOLS)/wallet-demo-ui" -ui -port 18180 -provider-port 18154 $(ARGS)
