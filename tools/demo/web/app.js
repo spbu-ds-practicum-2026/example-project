@@ -3,6 +3,9 @@
 
   const $ = (selector) => document.querySelector(selector);
   const timeFormatter = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const businessServices = new Set([
+    'api-gateway', 'bank-service', 'analytics-service', 'bank-card-adapter', 'payment-provider',
+  ]);
   const els = {
     scenario: $('#scenario-select'), start: $('#start-button'), stepButton: $('#step-button'),
     stepPanel: $('#step-panel'), status: $('#status-label'), dot: $('#status-dot'),
@@ -116,10 +119,7 @@
       return `<tr tabindex="0" data-operation="${esc(row.operationId || '')}" data-event="${esc(row.eventId || '')}" aria-selected="${selected}" aria-label="Выбрать перевод ${esc(label)}"><td><strong>${esc(label)}</strong><small class="table-sub">${esc(formatTime(row.createdAt))}</small></td><td>${esc(row.shard || '—')}</td><td>${esc(row.attempts ?? '—')}</td><td>${esc(published)}</td></tr>`;
     }).join('') : '<tr><td colspan="4" class="empty">Нет записей outbox</td></tr>';
   }
-  function isRoutineRequest({ service, text }) {
-    if (/^shard-[abc]-router$/.test(service) &&
-        /^Connect from \S+ to \S+ \((?:health\/HTTP|postgres_write\/TCP)\)$/.test(text)) return true;
-
+  function isRoutineRequest({ text }) {
     if (/\b(?:GET|HEAD) \/(?:health(?:z|check|-check)?|readyz?|livez?)(?:\?[^\s"]*)?(?: HTTP\/[\d.]+)?["']? (?:2\d\d|304)\b/.test(text)) return true;
 
     // The presenter polls both balances and histories. Keep RPC failures,
@@ -141,10 +141,10 @@
     const oldFilter = els.serviceFilter.value;
     const serviceGroup = els.serviceFilter.querySelector('optgroup');
     serviceGroup.replaceChildren(...services.map((service) => new Option(service, service)));
-    els.serviceFilter.value = oldFilter === 'all' || services.includes(oldFilter) ? oldFilter : 'without-patroni';
+    els.serviceFilter.value = oldFilter === 'all' || services.includes(oldFilter) ? oldFilter : 'business-services';
     const selected = els.serviceFilter.value;
     function serviceMatches(log) {
-      if (selected === 'without-patroni') return !/^shard-[abc]-[1-3]$/.test(log.service) && !isRoutineRequest(log);
+      if (selected === 'business-services') return businessServices.has(log.service) && !isRoutineRequest(log);
       return selected === 'all' || log.service === selected;
     }
     const visiblePreparation = prep.filter(serviceMatches);
