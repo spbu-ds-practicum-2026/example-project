@@ -127,14 +127,19 @@
     });
     const prepSet = new Set(prep);
     const ordinaryLogs = logs.filter((l) => !prepSet.has(l));
-    const services = [...new Set(ordinaryLogs.map((l) => l.service).filter(Boolean))].sort();
+    const services = [...new Set(logs.map((l) => l.service).filter(Boolean))].sort();
     const oldFilter = els.serviceFilter.value;
-    els.serviceFilter.innerHTML = '<option value="all">Все сервисы</option>' + services.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
-    els.serviceFilter.value = services.includes(oldFilter) ? oldFilter : 'all';
+    const serviceGroup = els.serviceFilter.querySelector('optgroup');
+    serviceGroup.replaceChildren(...services.map((service) => new Option(service, service)));
+    els.serviceFilter.value = oldFilter === 'all' || services.includes(oldFilter) ? oldFilter : 'without-patroni';
     const selected = els.serviceFilter.value;
-    const serviceMatches = (l) => selected === 'all' || l.service === selected;
+    function serviceMatches(log) {
+      if (selected === 'without-patroni') return !/^shard-[abc]-[1-3]$/.test(log.service);
+      return selected === 'all' || log.service === selected;
+    }
+    const visiblePreparation = prep.filter(serviceMatches);
     const filtered = ordinaryLogs.filter((l) => serviceMatches(l) && (!pinnedTransfer || logMatches(l, pinnedTransfer)));
-    const linkedPreparation = pinnedTransfer ? prep.filter((l) => serviceMatches(l) && logMatches(l, pinnedTransfer)) : [];
+    const linkedPreparation = pinnedTransfer ? visiblePreparation.filter((l) => logMatches(l, pinnedTransfer)) : [];
     const visibleLogs = [...filtered, ...linkedPreparation]
       .map((log, index) => ({ log, index, time: Date.parse(log.time) }))
       .sort((a, b) => {
@@ -149,8 +154,8 @@
     }).join('') : '<li class="empty">Нет строк для выбранного фильтра</li>';
     els.logsError.textContent = evidence.logsError || '';
     els.logsError.hidden = !evidence.logsError;
-    els.prepLogs.hidden = prep.length === 0;
-    els.prepRows.innerHTML = prep.map((l) => `<li><span class="log-time">${esc(formatTime(l.time))}</span><span class="log-service">${esc(l.service || 'setup')}</span><span class="log-text">${esc(l.text || '')}</span></li>`).join('');
+    els.prepLogs.hidden = visiblePreparation.length === 0;
+    els.prepRows.innerHTML = visiblePreparation.map((l) => `<li><span class="log-time">${esc(formatTime(l.time))}</span><span class="log-service">${esc(l.service || 'setup')}</span><span class="log-text">${esc(l.text || '')}</span></li>`).join('');
     if (!paused) els.logsScroll.scrollTop = els.logsScroll.scrollHeight;
   }
   let pinnedTransfer = null;

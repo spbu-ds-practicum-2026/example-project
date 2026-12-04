@@ -66,7 +66,7 @@
           <p class="error-note" id="outbox-error" hidden></p>
         </section>
         <section class="log-card service-card" aria-labelledby="logs-title">
-          <div class="log-heading"><div><h3 id="logs-title">Логи сервисов</h3></div><div class="log-controls"><label class="select-label"><span class="sr-only">Фильтр по сервису</span><select id="service-filter"><option value="all">Все сервисы</option></select></label><button id="pause-button" class="button button-quiet" aria-pressed="false">Ⅱ <span>Пауза</span></button></div></div>
+          <div class="log-heading"><div><h3 id="logs-title">Логи сервисов</h3></div><div class="log-controls"><label class="select-label"><span class="sr-only">Фильтр по сервису</span><select id="service-filter"><option value="without-patroni">Без Patroni</option><option value="all">Все сервисы</option><optgroup label="Сервисы"></optgroup></select></label><button id="pause-button" class="button button-quiet" aria-pressed="false">Ⅱ <span>Пауза</span></button></div></div>
           <div id="selected-transfer" class="selected-transfer" hidden></div>
           <div class="logs-scroll" id="logs-scroll" tabindex="0" aria-label="Логи сервисов"><ol id="log-rows" class="log-rows"><li class="empty">Логи появятся после запуска</li></ol></div>
           <p class="error-note" id="logs-error" hidden></p>
