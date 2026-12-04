@@ -2,7 +2,7 @@ SHELL := /bin/sh
 SERVICES := api-gateway bank-service bank-card-adapter analytics-service
 TOOLS := $(CURDIR)/.tools
 COMPOSE ?= docker compose
-.PHONY: tools generate build test test-integration up down up-shards down-shards demo load
+.PHONY: tools generate build test test-integration up down up-shards down-shards demo demo-ui load
 
 tools:
 	mkdir -p "$(TOOLS)"
@@ -44,3 +44,6 @@ down-shards:
 
 demo:
 	go -C tools/demo run -buildvcs=false . $(ARGS)
+
+demo-ui:
+	go -C tools/demo run -buildvcs=false . -ui -port 18180 -provider-port 18154 $(ARGS)

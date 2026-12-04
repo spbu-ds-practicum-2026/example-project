@@ -23,7 +23,21 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx := context.Background()
+	cancel := func() {}
+	// The console's explicit hold flag means the lecturer may pause at STARTED
+	// for an arbitrary length of time. Keep the historical safety deadline for
+	// every other shardctl invocation.
+	holding := false
+	for _, arg := range os.Args[2:] {
+		if strings.HasPrefix(arg, "--hold-after-started-file=") || arg == "--hold-after-started-file" {
+			holding = true
+			break
+		}
+	}
+	if !holding {
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Minute)
+	}
 	defer cancel()
 	router, err := sharding.FromEnv(ctx)
 	if err != nil {
@@ -55,7 +69,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `wallet-shardctl <command>
 
-  rebalance --add shard-c [--active shard-a,shard-b,shard-c] [--pause-after-started=3s]
+  rebalance --add shard-c [--active shard-a,shard-b,shard-c] [--pause-after-started=3s] [--hold-after-started-file=/tmp/release --hold-after-started-account=<uuid>]
   owner <account-uuid>      print the shared account route
   locate <account-uuid>     print the physical account location
   members                   print active shard IDs and account counts
@@ -67,11 +81,19 @@ func rebalance(ctx context.Context, router *sharding.PoolRouter, args []string) 
 	add := fs.String("add", "", "shard IDs or ID=DSN entries to add")
 	active := fs.String("active", "", "complete target ring membership")
 	pause := fs.Duration("pause-after-started", 0, "test hook: pause after a durable move marker (max 30s)")
+	holdFile := fs.String("hold-after-started-file", "", "demo hook: wait after durable STARTED until this file exists")
+	holdAccount := fs.String("hold-after-started-account", "", "demo hook: only hold this account after STARTED")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *pause < 0 || *pause > 30*time.Second {
+	if *pause < 0 || (*pause > 0 && *holdFile != "") || *pause > 30*time.Second {
 		return errors.New("pause-after-started must be between 0 and 30s")
+	}
+	if *holdFile != "" && (!strings.HasPrefix(*holdFile, "/tmp/") || strings.Contains(*holdFile, "..")) {
+		return errors.New("hold-after-started-file must be an isolated /tmp path")
+	}
+	if err := validateHoldTarget(*holdFile, *holdAccount); err != nil {
+		return err
 	}
 	addMap := make(map[string]string)
 	candidates := sharding.ParseNodes(os.Getenv("SHARD_CANDIDATES"))
@@ -110,10 +132,48 @@ func rebalance(ctx context.Context, router *sharding.PoolRouter, args []string) 
 			}
 		}
 	}
+	if *holdFile != "" {
+		opts.AfterStarted = func(ctx context.Context, account string) error {
+			if !holdAfterStartedFor(account, *holdAccount) {
+				return nil
+			}
+			log.Printf("durable STARTED for account %s; waiting for release file %s", account, *holdFile)
+			return waitForReleaseFile(ctx, *holdFile)
+		}
+	}
 	if err := router.RebalanceTo(ctx, target, addMap, opts); err != nil {
 		return err
 	}
 	return writeJSON(map[string]any{"status": "active", "generation": router.Generation(), "active": target})
+}
+
+func validateHoldTarget(file, account string) error {
+	if file != "" && strings.TrimSpace(account) == "" {
+		return errors.New("hold-after-started-account is required with hold-after-started-file")
+	}
+	if file == "" && account != "" {
+		return errors.New("hold-after-started-account requires hold-after-started-file")
+	}
+	return nil
+}
+
+func holdAfterStartedFor(account, target string) bool { return target != "" && account == target }
+
+func waitForReleaseFile(ctx context.Context, path string) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func account(ctx context.Context, router *sharding.PoolRouter, args []string, locate bool) error {

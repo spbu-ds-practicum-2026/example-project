@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Кошелёк — пульт демонстрации</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Кошелёк</h1>
+    </div>
+    <div class="top-actions">
+      <label class="scenario-picker"><span class="sr-only">Сценарий</span>
+        <select id="scenario-select" aria-label="Выбрать сценарий">
+          <option value="full">Полный показ T1–T5</option>
+          <option value="T1">T1 · Потерянный ответ</option>
+          <option value="T2">T2 · Outbox и брокер</option>
+          <option value="T3">T3 · Повторная доставка</option>
+          <option value="T4">T4 · Выборы мастера</option>
+          <option value="T5">T5 · Перенос шарда</option>
+        </select>
+      </label>
+      <button id="start-button" class="button button-primary">Начать показ</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="connection-banner" class="connection-banner" role="status" hidden></div>
+    <section class="account-grid" aria-label="Состояние счетов">
+      <article class="account-card" aria-labelledby="account-a-title">
+        <div class="account-heading"><h2 id="account-a-title">Счёт А</h2><div class="id-wrap"><button class="id-button" data-id="a" aria-expanded="false">ID</button><div class="id-popover" id="id-popover-a" hidden></div></div></div>
+        <div class="balance" id="balance-a">— <span>₽</span></div>
+        <p class="account-meta" id="account-a-meta">Ожидание данных</p><p class="account-meta card-meta" id="account-a-card-meta" hidden></p>
+        <div class="history-heading"><span>История операций</span><span id="history-a-state" class="subtle">—</span></div>
+        <ul class="history" id="history-a"><li class="empty">Операций пока нет</li></ul>
+      </article>
+      <article class="account-card" aria-labelledby="account-b-title">
+        <div class="account-heading"><h2 id="account-b-title">Счёт Б</h2><div class="id-wrap"><button class="id-button" data-id="b" aria-expanded="false">ID</button><div class="id-popover" id="id-popover-b" hidden></div></div></div>
+        <div class="balance" id="balance-b">— <span>₽</span></div>
+        <p class="account-meta" id="account-b-meta">Ожидание данных</p><p class="account-meta card-meta" id="account-b-card-meta" hidden></p>
+        <div class="history-heading"><span>История операций</span><span id="history-b-state" class="subtle">—</span></div>
+        <ul class="history" id="history-b"><li class="empty">Операций пока нет</li></ul>
+      </article>
+    </section>
+
+    <section class="step-panel" id="step-panel" aria-live="polite">
+      <div class="step-copy"><div class="status-line"><span class="status-dot" id="status-dot"></span><span id="status-label">Стенд не запущен</span></div><h2 id="step-title">Подготовьте показ</h2><p id="step-detail">Выберите полный показ или отдельный сценарий T1–T5.</p><p id="shard-summary" class="infra-detail" hidden></p></div>
+      <button id="step-button" class="button button-primary step-button" hidden disabled>Выполнить шаг</button>
+    </section>
+    <section class="result-grid" id="result-grid" hidden>
+      <article><span class="result-label">Ожидается</span><p id="expected-result">—</p></article>
+      <article><span class="result-label">Получено</span><p id="actual-result">—</p></article>
+    </section>
+
+    <section class="gateway-row"><div><span class="gateway-label">Gateway</span><code id="gateway-address">—</code></div><span id="session-label" class="session-label"></span></section>
+
+    <details class="diagnostics" id="diagnostics" open>
+      <summary><span>Журнал стенда</span></summary>
+      <div class="diagnostics-grid">
+        <section class="log-card outbox-card" aria-labelledby="outbox-title">
+          <div class="log-heading"><div><p class="eyebrow">PostgreSQL</p><h3 id="outbox-title">Outbox банка</h3></div><span class="count-pill" id="outbox-count">0</span></div>
+          <div class="table-scroll"><table><thead><tr><th>Перевод</th><th>Шард</th><th>Попытки</th><th>Опубликовано</th></tr></thead><tbody id="outbox-rows"><tr><td colspan="4" class="empty">Нет ожидающих событий</td></tr></tbody></table></div>
+          <p class="error-note" id="outbox-error" hidden></p>
+        </section>
+        <section class="log-card service-card" aria-labelledby="logs-title">
+          <div class="log-heading"><div><h3 id="logs-title">Логи сервисов</h3></div><div class="log-controls"><label class="select-label"><span class="sr-only">Фильтр по сервису</span><select id="service-filter"><option value="all">Все сервисы</option></select></label><button id="pause-button" class="button button-quiet" aria-pressed="false">Ⅱ <span>Пауза</span></button></div></div>
+          <div id="selected-transfer" class="selected-transfer" hidden></div>
+          <div class="logs-scroll" id="logs-scroll" tabindex="0" aria-label="Логи сервисов"><ol id="log-rows" class="log-rows"><li class="empty">Логи появятся после запуска</li></ol></div>
+          <p class="error-note" id="logs-error" hidden></p>
+          <details class="prep-logs" id="prep-logs" hidden><summary>Логи подготовки</summary><ol id="prep-log-rows" class="log-rows"></ol></details>
+        </section>
+      </div>
+      <div class="event-strip" id="event-strip" aria-live="polite"></div>
+    </details>
+  </main>
+
+  <dialog id="switch-dialog" class="confirm-dialog">
+    <form method="dialog"><p class="eyebrow">Смена сценария</p><h2 id="confirm-title">Начать новый показ?</h2><p id="confirm-copy">Текущий показ завершится.</p><div class="dialog-actions"><button class="button button-quiet" value="cancel">Продолжить текущий показ</button><button class="button button-primary" id="confirm-start" value="start">Начать сценарий</button></div></form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

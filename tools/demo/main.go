@@ -39,6 +39,8 @@ type topUpAttempt struct {
 
 func main() {
 	var s settings
+	console := flag.Bool("ui", false, "serve the local interactive demonstration console")
+	consolePort := flag.Int("ui-port", 18100, "loopback port for the presentation console")
 	flag.StringVar(&s.root, "repo-root", repoRoot(), "wallet repository root")
 	flag.StringVar(&s.project, "project", "", "isolated Docker Compose project name (generated when empty)")
 	flag.IntVar(&s.gatewayPort, "port", 18080, "host port for the API Gateway")
@@ -46,6 +48,12 @@ func main() {
 	flag.BoolVar(&s.keep, "keep", false, "keep the isolated containers and volumes after a successful run")
 	flag.DurationVar(&s.timeout, "timeout", 7*time.Minute, "maximum wait for the full demonstration")
 	flag.Parse()
+	if *console {
+		if err := runConsole(s, *consolePort); err != nil {
+			fatalf("demo console: %v", err)
+		}
+		return
+	}
 	if s.project == "" {
 		s.project = fmt.Sprintf("wallet-demo-%x", time.Now().UnixNano())
 	}
@@ -254,6 +262,46 @@ func runAdapterRecovery(ctx context.Context, c Compose, api *API, provider strin
 	if err != nil {
 		return err
 	}
+	return runAdapterRecoveryWithKey(ctx, c, api, provider, state, key)
+}
+
+func runAdapterRecoveryWithKey(ctx context.Context, c Compose, api *API, provider string, state *demoState, key string) error {
+	if key == "" {
+		return errors.New("top-up idempotency key is required")
+	}
+	cardBefore, err := inspectCard(ctx, provider)
+	if err != nil {
+		return fmt.Errorf("inspect card before top-up recovery: %w", err)
+	}
+	if cardBefore.ChargeCount == 1 {
+		// A prior attempt may have completed the charge before the controller
+		// lost its response. Reuse its stable key and resume the existing debit.
+		if _, err = c.run(ctx, "exec", "-T", "payment-provider", "touch", "/tmp/wallet-demo-provider.release"); err != nil {
+			return err
+		}
+		if err = c.stream(ctx, "start", "bank-service", "bank-card-adapter"); err != nil {
+			return err
+		}
+		if err = waitAccount(ctx, api, state.accountA, "1000.00"); err != nil {
+			return fmt.Errorf("resume charged top-up: %w", err)
+		}
+		id, retryErr := api.TopUp(ctx, state.accountA, key, "1000.00")
+		if retryErr != nil {
+			return fmt.Errorf("resume idempotent top-up: %w", retryErr)
+		}
+		cardAfter, inspectErr := inspectCard(ctx, provider)
+		if inspectErr != nil {
+			return inspectErr
+		}
+		if cardAfter.ChargeCount != 1 || cardAfter.RemainingAmount != "0.00" {
+			return fmt.Errorf("resumed card evidence %+v, want exactly one charge", cardAfter)
+		}
+		state.topupID = id
+		return nil
+	}
+	if cardBefore.InitialAmount != "1000.00" || cardBefore.ChargeCount != 0 || cardBefore.RemainingAmount != "1000.00" {
+		return fmt.Errorf("card is not fresh before top-up: %+v", cardBefore)
+	}
 	// The demo-only provider gate makes the charge durable but withholds its
 	// response until Bank is stopped, so the adapter must recover it after restart.
 	api.Client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
@@ -328,27 +376,29 @@ func runAdapterRecovery(ctx context.Context, c Compose, api *API, provider strin
 	return nil
 }
 func waitAccount(ctx context.Context, a *API, id, want string) error {
-	return poll(ctx, 30*time.Second, 100*time.Millisecond, func() (bool, error) {
+	last := "—"
+	err := poll(ctx, 30*time.Second, 100*time.Millisecond, func() (bool, error) {
 		out, err := a.Account(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		return sameAmount(out.Balance.Value, want), nil
+		last = out.Balance.Value
+		return sameAmount(last, want), nil
 	})
+	if err != nil {
+		return fmt.Errorf("счёт %s: ожидался баланс %s ₽, последнее чтение %s ₽: %w", id, want, last, err)
+	}
+	return nil
 }
 func waitHistoryID(ctx context.Context, a *API, id, operationID string) error {
-	return poll(ctx, 30*time.Second, 100*time.Millisecond, func() (bool, error) {
+	err := poll(ctx, 30*time.Second, 100*time.Millisecond, func() (bool, error) {
 		ops, err := a.History(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		for _, op := range ops {
-			if op.ID == operationID {
-				return true, nil
-			}
-		}
-		return false, nil
+		return containsOperation(ops, operationID), err
 	})
+	if err != nil {
+		return fmt.Errorf("операция %s не появилась в истории счёта %s: %w", operationID, id, err)
+	}
+	return nil
 }
 func poll(ctx context.Context, timeout, interval time.Duration, fn func() (bool, error)) error {
 	deadline := time.Now().Add(timeout)

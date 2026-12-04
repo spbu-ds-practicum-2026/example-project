@@ -994,11 +994,14 @@ func (s *TransferService) PublishPendingOutbox(ctx context.Context, limit int) e
 				break
 			}
 			updateCtx, updateCancel := context.WithTimeout(ctx, 2*time.Second)
-			_, err = shard.Pool.Exec(updateCtx, `UPDATE bank_outbox SET published_at=NOW(),attempts=attempts+1 WHERE id=$1 AND published_at IS NULL`, p.id)
+			updated, err := shard.Pool.Exec(updateCtx, `UPDATE bank_outbox SET published_at=NOW(),attempts=attempts+1 WHERE id=$1 AND published_at IS NULL`, p.id)
 			updateCancel()
 			if err != nil {
 				shardErrors = append(shardErrors, fmt.Errorf("mark outbox event %s published on shard %s: %w", p.id, shard.ID, err))
 				break
+			}
+			if updated.RowsAffected() == 1 {
+				fmt.Printf("outbox event %s on %s: broker confirmed publication, published_at recorded\n", p.id, shard.ID)
 			}
 		}
 	}
