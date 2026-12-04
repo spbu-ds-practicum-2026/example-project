@@ -1,4 +1,17 @@
+# All nine members reuse an image tagged for this specific demonstration.
+x-demo-patroni: &demo-patroni
+  image: "${COMPOSE_PROJECT_NAME:?missing project name}-patroni:latest"
+
 services:
+  shard-a-1: *demo-patroni
+  shard-a-2: *demo-patroni
+  shard-a-3: *demo-patroni
+  shard-b-1: *demo-patroni
+  shard-b-2: *demo-patroni
+  shard-b-3: *demo-patroni
+  shard-c-1: *demo-patroni
+  shard-c-2: *demo-patroni
+  shard-c-3: *demo-patroni
   payment-provider:
     environment:
       PAYMENT_PROVIDER_RELEASE_FILE: /tmp/wallet-demo-provider.release

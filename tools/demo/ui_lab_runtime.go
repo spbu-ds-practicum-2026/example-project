@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -541,9 +542,31 @@ func (l *consoleLab) Close(ctx context.Context) error {
 }
 
 func (l *consoleLab) removeOwned(ctx context.Context) error {
-	if err := l.c.stream(ctx, "--profile", "third", "down", "-v", "--rmi", "local", "--remove-orphans"); err != nil {
+	if err := l.c.stream(ctx, "--profile", "third", "down", "-v", "--remove-orphans"); err != nil {
 		return err
+	}
+	// Compose can also untag the explicitly named Patroni image with --rmi
+	// local. On a shared daemon remove only the default tags of this session.
+	listed, err := exec.CommandContext(ctx, "docker", "image", "ls", "--filter", "reference="+l.c.Project+"-*:latest", "--format", "{{.Repository}}:{{.Tag}}").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("получить образы показа: %w: %s", err, listed)
+	}
+	if tags := sessionImageTags(l.c.Project, string(listed)); len(tags) > 0 {
+		args := append([]string{"image", "rm"}, tags...)
+		if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("снять теги образов показа: %w: %s", err, out)
+		}
 	}
 	l.owned, l.prepared = false, false
 	return nil
+}
+
+func sessionImageTags(project, output string) []string {
+	var tags []string
+	for _, tag := range strings.Fields(output) {
+		if strings.HasPrefix(tag, project+"-") && strings.HasSuffix(tag, ":latest") {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
 }

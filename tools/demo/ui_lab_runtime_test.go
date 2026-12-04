@@ -103,3 +103,12 @@ func TestPendingTransferFinishesWhileAnalyticsLags(t *testing.T) {
 		t.Fatalf("pending T2 waited for history or lost the Bank operation")
 	}
 }
+
+func TestOnlySessionImageTagsAreRemoved(t *testing.T) {
+	const project = "wallet-ui-123"
+	output := "wallet-course-patroni:pg17-4.0.6\npostgres:17-alpine\nwallet-ui-123-bank-service:latest\nwallet-ui-1234-bank-service:latest\nwallet-ui-123-bank-service:backup\n"
+	tags := sessionImageTags(project, output)
+	if len(tags) != 1 || tags[0] != "wallet-ui-123-bank-service:latest" {
+		t.Fatalf("unexpected owned tags: %v", tags)
+	}
+}
